@@ -113,17 +113,18 @@ const STYLE = `
 }
 .pv-masonry {
   flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  columns: 4 140px; column-gap: 8px; padding: 2px 2px 6px;
+  display: flex; align-items: flex-start; gap: 8px; padding: 2px 2px 6px;
 }
+.pv-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .pv-masonry.is-grid {
-  columns: auto; display: grid; align-content: start; gap: 8px;
+  display: grid; align-content: start; gap: 8px;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 }
-.pv-masonry.is-grid .pv-card { margin: 0; display: flex; flex-direction: column; }
+.pv-masonry.is-grid .pv-card { display: flex; flex-direction: column; }
 .pv-masonry.is-grid .pv-card img { aspect-ratio: 1 / 1; object-fit: cover; }
 .pv-masonry.is-grid .pv-card-meta { flex: 1 1 auto; }
 .pv-card {
-  break-inside: avoid; margin: 0 0 10px; padding: 3px;
+  margin: 0; padding: 3px;
   border: 2px solid transparent; border-radius: 8px;
   background: #ffffff05; cursor: pointer;
 }
@@ -223,6 +224,45 @@ const STYLE = `
 }
 .pv-confirm:hover { background: #3b7be8; }
 .pv-confirm:disabled { opacity: .45; cursor: default; }
+.pv-img-menu {
+  position: fixed; z-index: 100002; min-width: 172px; padding: 4px;
+  background: var(--comfy-menu-bg, #202124); color: var(--input-text, #e6e6e6);
+  border: 1px solid var(--border-color, #4a4a4a); border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.pv-img-menu button {
+  display: block; width: 100%; text-align: left;
+  padding: 7px 12px; border: 0; border-radius: 5px; cursor: pointer;
+  background: transparent; color: inherit; font: inherit;
+}
+.pv-img-menu button:hover { background: #3a3f4b; }
+.pv-img-menu-sep { height: 1px; margin: 4px 6px; background: #3a3a3a; }
+.pv-meta-mask {
+  position: fixed; inset: 0; z-index: 100003;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px);
+}
+.pv-meta-dialog {
+  width: min(760px, 92vw); max-height: 84vh;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px; box-sizing: border-box;
+  background: var(--comfy-menu-bg, #1c1c1c); color: var(--input-text, #e6e6e6);
+  border: 1px solid var(--border-color, #3a3a3a); border-radius: 12px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
+  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.pv-meta-head { display: flex; align-items: center; justify-content: space-between; }
+.pv-meta-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.pv-meta-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.pv-meta-section { display: flex; flex-direction: column; gap: 4px; }
+.pv-meta-label { color: #9aa0aa; font-size: 12px; }
+.pv-meta-text {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto;
+  padding: 8px 10px; border: 1px solid #33363c; border-radius: 8px;
+  background: var(--comfy-input-bg, #141414);
+}
+.pv-meta-facts { display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; }
 `;
 
 function installStyle() {
@@ -329,6 +369,156 @@ function formatDate(timestamp) {
 }
 
 // ---------------------------------------------------------------------------
+// 节点预览图的右键菜单（打开 / 复制 / 保存 / 查看元数据）
+// ---------------------------------------------------------------------------
+let imageMenu = null;
+let imageMenuCleanup = null;
+
+function closeImageMenu() {
+  imageMenuCleanup?.();
+  imageMenuCleanup = null;
+  imageMenu?.remove();
+  imageMenu = null;
+}
+
+async function copyImageToClipboard(url) {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    const png = blob.type === "image/png" ? blob : await blobToPng(blob);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  } catch (error) {
+    alert(`复制图像失败：${error?.message || error}`);
+  }
+}
+
+async function blobToPng(blob) {
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d").drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  return await new Promise((resolve, reject) => {
+    canvas.toBlob(result => (result ? resolve(result) : reject(new Error("图像编码失败"))), "image/png");
+  });
+}
+
+function saveImageFile(url, name) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name || "image";
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+function openImageMenu(event, path) {
+  closeImageMenu();
+  const menu = el("div", "pv-img-menu");
+  const item = (label, action) => {
+    const button = el("button", null, label);
+    button.type = "button";
+    button.onclick = () => {
+      closeImageMenu();
+      void action();
+    };
+    menu.append(button);
+  };
+  const fileUrl = imageUrl(`/prompt_vault/file?path=${encodeURIComponent(path)}`);
+  item("打开图像", () => { window.open(fileUrl, "_blank", "noopener"); });
+  item("复制图像", () => copyImageToClipboard(fileUrl));
+  item("保存图像", () => saveImageFile(fileUrl, baseName(path)));
+  menu.append(el("div", "pv-img-menu-sep"));
+  item("查看元数据", () => showImageMetadata(path));
+
+  document.body.append(menu);
+  const rect = menu.getBoundingClientRect();
+  const pad = 6;
+  menu.style.left = `${Math.max(pad, Math.min(event.clientX, window.innerWidth - rect.width - pad))}px`;
+  menu.style.top = `${Math.max(pad, Math.min(event.clientY, window.innerHeight - rect.height - pad))}px`;
+  imageMenu = menu;
+
+  const onPointerDown = current => { if (!menu.contains(current.target)) closeImageMenu(); };
+  const onKeyDown = current => {
+    if (current.key === "Escape") {
+      current.stopPropagation();
+      closeImageMenu();
+    }
+  };
+  document.addEventListener("pointerdown", onPointerDown, true);
+  document.addEventListener("keydown", onKeyDown, true);
+  imageMenuCleanup = () => {
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    document.removeEventListener("keydown", onKeyDown, true);
+  };
+}
+
+async function showImageMetadata(path) {
+  const mask = el("div", "pv-meta-mask");
+  const dialog = el("div", "pv-meta-dialog");
+  const head = el("div", "pv-meta-head");
+  head.append(el("h3", null, "图像元数据"));
+  const closeButton = el("button", "pv-close", "×");
+  closeButton.type = "button";
+  head.append(closeButton);
+  const body = el("div", "pv-meta-body");
+  body.append(el("div", "pv-meta-label", "正在读取…"));
+  dialog.append(head, body);
+  mask.append(dialog);
+  document.body.append(mask);
+
+  const closeDialog = () => {
+    document.removeEventListener("keydown", onKeyDown, true);
+    mask.remove();
+  };
+  const onKeyDown = current => {
+    if (current.key === "Escape") {
+      current.stopPropagation();
+      closeDialog();
+    }
+  };
+  closeButton.onclick = closeDialog;
+  mask.addEventListener("click", current => { if (current.target === mask) closeDialog(); });
+  document.addEventListener("keydown", onKeyDown, true);
+
+  try {
+    const response = await api.fetchApi(`/prompt_vault/prompt?path=${encodeURIComponent(path)}`);
+    const info = await response.json();
+    if (!response.ok) throw new Error(info.error || "读取失败");
+    body.replaceChildren();
+
+    const facts = el("div", "pv-meta-facts");
+    const addFact = (label, value) => {
+      if (value === undefined || value === null || value === "") return;
+      facts.append(el("span", "pv-meta-label", label), el("span", null, String(value)));
+    };
+    addFact("文件", baseName(path));
+    addFact("模型", info.checkpoint);
+    addFact("种子", info.seed);
+    addFact("来源", info.source);
+    if (facts.childElementCount) body.append(facts);
+
+    const addText = (label, text) => {
+      const section = el("div", "pv-meta-section");
+      section.append(el("div", "pv-meta-label", label));
+      section.append(el("div", "pv-meta-text", String(text || "").trim() || "无"));
+      body.append(section);
+    };
+    addText("正向提示词", info.positive);
+    addText("负向提示词", info.negative);
+    const loras = Array.isArray(info.loras) ? info.loras : [];
+    addText("LoRA", loras.map(lora => {
+      const strength = Number(lora.strength_model ?? 1);
+      return `${lora.name}  ${Number.isFinite(strength) ? strength.toFixed(2) : "1.00"}`;
+    }).join("\n"));
+  } catch (error) {
+    body.replaceChildren(el("div", "pv-meta-text", `读取元数据失败：${error?.message || error}`));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 节点外观：按钮 + 已选图片预览
 // ---------------------------------------------------------------------------
 function installNode(node) {
@@ -430,6 +620,12 @@ function installNode(node) {
     event.stopPropagation();
     const file = [...(event.dataTransfer?.files || [])].find(isImageFile);
     if (file) void loadDroppedFile(file);
+  });
+  previewWrap.addEventListener("contextmenu", event => {
+    if (!hasImage || !currentPath) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openImageMenu(event, currentPath);
   });
 
   node.onDragOver = function () { return true; };
@@ -693,54 +889,18 @@ function ensurePanel() {
     deleteButton.textContent = state.selected.size ? `删除 (${state.selected.size})` : "删除";
   }
 
+  // 连选按「从左往右」的加载顺序（panel.items）取区间，瀑布流不会再选成竖列
   function selectRange(fromPath, toPath) {
-    const entries = [...masonry.querySelectorAll(".pv-card")]
-      .map(card => ({ card, rect: card.getBoundingClientRect() }))
-      .filter(entry => entry.rect.height > 0);
+    const order = panel.items.map(item => item.path);
+    const from = order.indexOf(fromPath);
+    const to = order.indexOf(toPath);
+    if (from < 0 || to < 0) return;
 
-    // 按顶部位置分组为视觉行，行内从左到右
-    entries.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-    const rows = [];
-    for (const entry of entries) {
-      const row = rows[rows.length - 1];
-      if (row && Math.abs(entry.rect.top - row.top) <= 40) {
-        row.items.push(entry);
-      } else {
-        rows.push({ top: entry.rect.top, items: [entry] });
-      }
-    }
-    for (const row of rows) row.items.sort((a, b) => a.rect.left - b.rect.left);
-
-    let fromRow = -1;
-    let fromCol = -1;
-    let toRow = -1;
-    let toCol = -1;
-    rows.forEach((row, rowIndex) => {
-      row.items.forEach((entry, colIndex) => {
-        if (entry.card.dataset.path === fromPath) {
-          fromRow = rowIndex;
-          fromCol = colIndex;
-        }
-        if (entry.card.dataset.path === toPath) {
-          toRow = rowIndex;
-          toCol = colIndex;
-        }
-      });
-    });
-    if (fromRow < 0 || toRow < 0) return;
-
-    if (fromRow > toRow || (fromRow === toRow && fromCol > toCol)) {
-      [fromRow, toRow] = [toRow, fromRow];
-      [fromCol, toCol] = [toCol, fromCol];
-    }
-
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
     state.selected.clear();
-    for (let rowIndex = fromRow; rowIndex <= toRow; rowIndex += 1) {
-      const start = rowIndex === fromRow ? fromCol : 0;
-      const end = rowIndex === toRow ? toCol : rows[rowIndex].items.length - 1;
-      for (let colIndex = start; colIndex <= end; colIndex += 1) {
-        state.selected.add(rows[rowIndex].items[colIndex].card.dataset.path);
-      }
+    for (let index = start; index <= end; index += 1) {
+      state.selected.add(order[index]);
     }
   }
 
@@ -857,6 +1017,72 @@ function ensurePanel() {
       applySelection();
     });
     return card;
+  }
+
+  // 瀑布流：按「从左往右」的顺序把卡片放进当前最短的一列
+  const COL_GAP = 8;
+  const MIN_COL_WIDTH = 140;
+  let masonryLayout = { cols: [], heights: [], colWidth: 0 };
+
+  function columnCount(width) {
+    return Math.max(1, Math.floor((width + COL_GAP) / (MIN_COL_WIDTH + COL_GAP)));
+  }
+
+  function estimateCardHeight(item, colWidth) {
+    const ratio = item.width && item.height ? item.height / item.width : 1;
+    const imageWidth = Math.max(40, colWidth - 10);
+    return imageWidth * ratio + 54;
+  }
+
+  function resetMasonry() {
+    masonry.innerHTML = "";
+    masonryLayout = { cols: [], heights: [], colWidth: 0 };
+    const width = masonry.clientWidth || 600;
+    const count = columnCount(width);
+    masonryLayout.colWidth = Math.max(60, (width - COL_GAP * (count - 1)) / count);
+    for (let index = 0; index < count; index += 1) {
+      const column = el("div", "pv-col");
+      masonry.append(column);
+      masonryLayout.cols.push(column);
+      masonryLayout.heights.push(0);
+    }
+  }
+
+  function appendCard(item) {
+    const card = makeCard(item);
+    if (state.view === "grid") {
+      masonry.append(card);
+      return;
+    }
+    if (!masonryLayout.cols.length) resetMasonry();
+    let target = 0;
+    for (let index = 1; index < masonryLayout.heights.length; index += 1) {
+      if (masonryLayout.heights[index] < masonryLayout.heights[target]) target = index;
+    }
+    masonryLayout.cols[target].append(card);
+    masonryLayout.heights[target] += estimateCardHeight(item, masonryLayout.colWidth);
+  }
+
+  function rebuildCards() {
+    masonry.innerHTML = "";
+    masonryLayout = { cols: [], heights: [], colWidth: 0 };
+    if (state.view === "grid") {
+      for (const item of panel.items) masonry.append(makeCard(item));
+      return;
+    }
+    resetMasonry();
+    for (const item of panel.items) appendCard(item);
+  }
+
+  function showEmpty(text) {
+    masonry.innerHTML = "";
+    masonryLayout = { cols: [], heights: [], colWidth: 0 };
+    if (state.view === "grid") {
+      masonry.append(el("div", "pv-empty", text));
+      return;
+    }
+    resetMasonry();
+    masonryLayout.cols[0].append(el("div", "pv-empty", text));
   }
 
   function toggleExpanded(key) {
@@ -1004,11 +1230,11 @@ function ensurePanel() {
     try {
       if (reset) {
         state.offset = 0;
-        masonry.innerHTML = "";
         masonry.scrollTop = 0;
         panel.items = [];
         state.selected.clear();
         state.lastPath = "";
+        rebuildCards();
         refreshSelection();
       }
       const url = `/prompt_vault/items?source=${encodeURIComponent(state.source)}`
@@ -1018,8 +1244,7 @@ function ensurePanel() {
       const response = await api.fetchApi(url);
       const data = await response.json();
       if (!response.ok) {
-        masonry.innerHTML = "";
-        masonry.append(el("div", "pv-empty", data.error || "图库加载失败"));
+        showEmpty(data.error || "图库加载失败");
         countLabel.textContent = "0 / 0";
         return;
       }
@@ -1027,12 +1252,11 @@ function ensurePanel() {
       state.total = Number(data.total) || 0;
       state.offset += items.length;
       if (reset && !items.length) {
-        masonry.innerHTML = "";
-        masonry.append(el("div", "pv-empty", "这个文件夹还没有图片。"));
+        showEmpty("这个文件夹还没有图片。");
       }
       for (const item of items) {
         panel.items.push(item);
-        masonry.append(makeCard(item));
+        appendCard(item);
       }
       countLabel.textContent = `${state.offset} / ${state.total}`;
       refreshSelection();
@@ -1041,8 +1265,7 @@ function ensurePanel() {
         setTimeout(() => void loadItems(false), 0);
       }
     } catch (error) {
-      masonry.innerHTML = "";
-      masonry.append(el("div", "pv-empty", `加载失败：${error}`));
+      showEmpty(`加载失败：${error}`);
     } finally {
       state.busy = false;
     }
@@ -1213,6 +1436,8 @@ function ensurePanel() {
     state.view = state.view === "grid" ? "masonry" : "grid";
     applyView();
     savePrefs();
+    rebuildCards();
+    refreshSelection();
   });
 
   sortSelect.addEventListener("change", () => {
@@ -1261,6 +1486,20 @@ function ensurePanel() {
       refreshTreeButton.disabled = false;
     }
   });
+
+  // 面板宽度变化时按新列宽重新分配瀑布流，保持「从左往右」的顺序
+  let layoutTimer = 0;
+  const layoutObserver = new ResizeObserver(() => {
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(() => {
+      if (state.view !== "masonry" || !panel.items.length) return;
+      const ratio = masonry.scrollTop / Math.max(1, masonry.scrollHeight);
+      rebuildCards();
+      masonry.scrollTop = ratio * Math.max(1, masonry.scrollHeight);
+      refreshSelection();
+    }, 150);
+  });
+  layoutObserver.observe(masonry);
 
   async function addSource(folder) {
     try {
