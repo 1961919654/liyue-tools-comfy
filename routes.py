@@ -150,6 +150,26 @@ def _image_size(path: Path, modified: float) -> tuple[int, int]:
     return width, height
 
 
+def _folder_covers(folder: Path, limit: int = 4) -> list[str]:
+    """取子文件夹里最多 limit 张图片作为封面，找到即停。"""
+    covers = []
+    scanned = 0
+    for dir_path, dir_names, file_names in os.walk(folder):
+        dir_names[:] = sorted(
+            name for name in dir_names if not name.startswith(".") and name != "thumbs"
+        )
+        for file_name in sorted(file_names):
+            if Path(file_name).suffix.lower() not in IMAGE_EXTS:
+                continue
+            covers.append(str(Path(dir_path) / file_name))
+            if len(covers) >= limit:
+                return covers
+        scanned += 1
+        if scanned > _MAX_FILES:
+            break
+    return covers
+
+
 def _list_sync(
     source_id: str,
     folder: str,
@@ -164,7 +184,7 @@ def _list_sync(
         raise ValueError("图库不存在")
     root = Path(source["path"]).resolve()
     if not root.is_dir():
-        return {"items": [], "total": 0}
+        return {"items": [], "total": 0, "folders": []}
 
     folder = str(folder or "").strip().strip("/").replace("\\", "/")
     scan_root = root
@@ -176,28 +196,61 @@ def _list_sync(
 
     query = (query or "").strip().lower()
     rows: list[tuple[float, str, Path, int]] = []
+    folders: list[dict] = []
     scanned = 0
-    for dir_path, dir_names, file_names in os.walk(scan_root):
-        dir_names[:] = [name for name in dir_names if not name.startswith(".") and name != "thumbs"]
-        for file_name in file_names:
-            scanned += 1
-            if scanned > _MAX_FILES:
+
+    if query:
+        # 搜索时仍递归整个子树
+        for dir_path, dir_names, file_names in os.walk(scan_root):
+            dir_names[:] = [name for name in dir_names if not name.startswith(".") and name != "thumbs"]
+            for file_name in file_names:
+                scanned += 1
+                if scanned > _MAX_FILES:
+                    break
+                if Path(file_name).suffix.lower() not in IMAGE_EXTS:
+                    continue
+                path = Path(dir_path) / file_name
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                relative = path.relative_to(root).as_posix()
+                if query not in relative.lower():
+                    continue
+                rows.append((stat.st_mtime, relative, path, stat.st_size))
+                if len(rows) >= _MAX_SCAN:
+                    break
+            if scanned > _MAX_FILES or len(rows) >= _MAX_SCAN:
                 break
-            if Path(file_name).suffix.lower() not in IMAGE_EXTS:
-                continue
-            path = Path(dir_path) / file_name
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            relative = path.relative_to(root).as_posix()
-            if query and query not in relative.lower():
-                continue
-            rows.append((stat.st_mtime, relative, path, stat.st_size))
-            if len(rows) >= _MAX_SCAN:
-                break
-        if scanned > _MAX_FILES or len(rows) >= _MAX_SCAN:
-            break
+    else:
+        # 浏览时只看当前层：图片平铺，子文件夹单独返回
+        try:
+            with os.scandir(scan_root) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.startswith(".") or entry.name == "thumbs":
+                            continue
+                        child = Path(entry.path)
+                        folders.append({
+                            "name": entry.name,
+                            "path": child.relative_to(root).as_posix(),
+                            "covers": _folder_covers(child),
+                        })
+                        continue
+                    if Path(entry.name).suffix.lower() not in IMAGE_EXTS:
+                        continue
+                    path = Path(entry.path)
+                    try:
+                        stat = path.stat()
+                    except OSError:
+                        continue
+                    relative = path.relative_to(root).as_posix()
+                    rows.append((stat.st_mtime, relative, path, stat.st_size))
+                    if len(rows) >= _MAX_SCAN:
+                        break
+        except OSError:
+            pass
+        folders.sort(key=lambda item: item["name"].lower())
 
     # 先按文件名稳定排序，再按主键排序，保证同值时顺序稳定
     rows.sort(key=lambda item: item[1].lower())
@@ -227,7 +280,7 @@ def _list_sync(
             "height": height,
             "has_prompt": path.with_suffix(".txt").is_file() or path.with_suffix(".json").is_file(),
         })
-    return {"items": items, "total": total}
+    return {"items": items, "total": total, "folders": folders}
 
 
 def _tree_sync(source_id: str) -> dict:

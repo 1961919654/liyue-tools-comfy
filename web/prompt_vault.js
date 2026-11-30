@@ -131,6 +131,23 @@ const STYLE = `
 .pv-card:hover { border-color: #5b9dff66; }
 .pv-card.is-active { border-color: #5b9dff; box-shadow: 0 0 0 2px #5b9dff33; }
 .pv-card.is-selected { border-color: #ff9b5b; box-shadow: 0 0 0 2px #ff9b5b44; }
+.pv-folder-cover {
+  aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden;
+  background: #171717; display: grid; gap: 2px;
+  grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+}
+.pv-masonry.is-grid .pv-folder-cover img { aspect-ratio: auto; }
+.pv-folder-cover img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  border-radius: 0; background: #171717;
+}
+.pv-folder-cover img:only-child { grid-area: 1 / 1 / 3 / 3; }
+.pv-folder-empty {
+  grid-area: 1 / 1 / 3 / 3; display: flex;
+  align-items: center; justify-content: center;
+  color: #7d7d7d; font-size: 11px;
+}
+.pv-folder-card:hover { border-color: #5b9dff66; }
 .pv-btn-danger { color: #ffb3b3; }
 .pv-btn-danger:not(:disabled):hover { border-color: #ff7b7b; color: #fff; }
 .pv-card img { width: 100%; display: block; border-radius: 6px; background: #111; }
@@ -162,7 +179,8 @@ const STYLE = `
   border-left: 1px solid #ffffff12; padding-left: 12px; min-height: 0;
 }
 .pv-preview {
-  flex: 0 0 auto; height: 220px; border-radius: 8px; overflow: hidden;
+  flex: 0 1 auto; height: 220px; min-height: 120px;
+  border-radius: 8px; overflow: hidden;
   background: #111; display: flex; align-items: center; justify-content: center;
 }
 .pv-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
@@ -179,17 +197,18 @@ const STYLE = `
 .pv-copy-btn:hover { opacity: 1; background: #ffffff14; }
 .pv-copy-btn:disabled { opacity: .18; cursor: default; background: transparent; }
 .pv-prompt-blocks {
-  flex: 1 1 auto; min-height: 0;
+  flex: 1 1 auto; min-height: 180px;
   display: flex; flex-direction: column; gap: 6px;
+  overflow: hidden;
 }
 .pv-prompt-block {
-  flex: 1 1 0; min-height: 0;
+  flex: 1 1 0; min-height: 86px; overflow: hidden;
   display: flex; flex-direction: column; gap: 4px;
 }
-.pv-prompt-block.is-negative { flex: 0 0 96px; }
+.pv-prompt-block.is-negative { flex: 0 0 96px; min-height: 96px; }
 .pv-prompt-block.is-negative .pv-prompt-box { min-height: 0; }
 .pv-prompt-box {
-  flex: 1 1 0; min-height: 44px; overflow-y: auto; white-space: pre-wrap;
+  flex: 1 1 0; min-height: 0; overflow-y: auto; white-space: pre-wrap;
   word-break: break-word; font-size: 12px; line-height: 1.55;
   background: #ffffff08; border-radius: 7px; padding: 8px;
 }
@@ -201,7 +220,7 @@ const STYLE = `
   border-radius: 0; border: none;
 }
 .pv-loras {
-  flex: 0 1 auto; max-height: 30vh; overflow-y: auto;
+  flex: 0 1 auto; min-height: 0; max-height: 30vh; overflow-y: auto;
   background: #ffffff08; border-radius: 7px; padding: 6px 8px;
   font-size: 12px; display: flex; flex-direction: column; gap: 4px;
 }
@@ -1019,6 +1038,70 @@ function ensurePanel() {
     return card;
   }
 
+  function folderCount(path) {
+    const stack = [...((currentSource()?.folders) || [])];
+    while (stack.length) {
+      const node = stack.pop();
+      if (node.path === path) return node.count ?? null;
+      if (Array.isArray(node.children)) stack.push(...node.children);
+    }
+    return null;
+  }
+
+  function enterFolder(path) {
+    state.folder = path;
+    const parts = path.split("/");
+    for (let index = 1; index <= parts.length; index += 1) {
+      panel.expanded.add(`${state.source}:${parts.slice(0, index).join("/")}`);
+    }
+    panel.expanded.add(`src:${state.source}`);
+    renderForest(panel.sources);
+    void loadItems(true);
+  }
+
+  function makeFolderCard(folder) {
+    const card = el("div", "pv-card pv-folder-card");
+    card.title = folder.name;
+    const cover = el("div", "pv-folder-cover");
+    const covers = Array.isArray(folder.covers) ? folder.covers.slice(0, 4) : [];
+    if (covers.length) {
+      for (const path of covers) {
+        const image = el("img");
+        image.loading = "lazy";
+        image.decoding = "async";
+        image.src = imageUrl(`/prompt_vault/thumb?path=${encodeURIComponent(path)}&s=512`);
+        cover.append(image);
+      }
+    } else {
+      cover.append(el("div", "pv-folder-empty", "空文件夹"));
+    }
+    card.append(cover);
+
+    const meta = el("div", "pv-card-meta");
+    meta.append(el("div", "pv-card-name", folder.name));
+    const count = folderCount(folder.path);
+    if (count !== null) meta.append(el("div", null, `${count} 项`));
+    card.append(meta);
+
+    card.addEventListener("click", () => enterFolder(folder.path));
+    return card;
+  }
+
+  function appendFolderCard(folder) {
+    const card = makeFolderCard(folder);
+    if (state.view === "grid") {
+      masonry.append(card);
+      return;
+    }
+    if (!masonryLayout.cols.length) resetMasonry();
+    let target = 0;
+    for (let index = 1; index < masonryLayout.heights.length; index += 1) {
+      if (masonryLayout.heights[index] < masonryLayout.heights[target]) target = index;
+    }
+    masonryLayout.cols[target].append(card);
+    masonryLayout.heights[target] += masonryLayout.colWidth + 54;
+  }
+
   // 瀑布流：按「从左往右」的顺序把卡片放进当前最短的一列
   const COL_GAP = 8;
   const MIN_COL_WIDTH = 140;
@@ -1249,9 +1332,13 @@ function ensurePanel() {
         return;
       }
       const items = data.items || [];
+      const folders = reset ? (data.folders || []) : [];
       state.total = Number(data.total) || 0;
       state.offset += items.length;
-      if (reset && !items.length) {
+      if (reset && folders.length) {
+        for (const folder of folders) appendFolderCard(folder);
+      }
+      if (reset && !items.length && !folders.length) {
         showEmpty("这个文件夹还没有图片。");
       }
       for (const item of items) {

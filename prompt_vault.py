@@ -39,6 +39,18 @@ LORA_TAG_RE = re.compile(
 )
 LORA_KEY_RE = re.compile(r"^(?:lora|lora_name|lora名称|LoRA名称)_?(\d+)$", re.IGNORECASE)
 
+# 回溯提示词时跳过这些资源型连线输入
+_RESOURCE_INPUTS = {
+    "model", "clip", "vae", "latent_image", "samples", "images", "image", "pixels",
+    "mask", "sigmas", "noise", "control_net", "clip_vision", "style_model",
+    "image_target", "image_ref", "anything",
+}
+
+
+def _string_index(key) -> int:
+    tail = str(key).rsplit("_", 1)[-1]
+    return int(tail) if tail.isdigit() else 0
+
 
 # ---------------------------------------------------------------------------
 # 工作流信息提取
@@ -51,15 +63,47 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
     """沿着 conditioning 连接回溯到 CLIPTextEncode 的文本。"""
     if isinstance(value, str):
         return value
-    if depth > 8 or not isinstance(value, list) or len(value) != 2:
+    if depth > 12 or not isinstance(value, list) or len(value) != 2:
         return ""
     node = prompt.get(str(value[0]))
     if not isinstance(node, dict):
         return ""
     inputs = node.get("inputs") or {}
     class_type = str(node.get("class_type") or "")
-    if "CLIPTextEncode" in class_type:
-        return _resolve_text(inputs.get("text", ""), prompt, depth + 1)
+    lowered = class_type.lower()
+    if "cliptextencode" in lowered or "textencode" in lowered:
+        for key in ("text", "prompt", "positive_prompt"):
+            text = _resolve_text(inputs.get(key, ""), prompt, depth + 1)
+            if text:
+                return text
+        return ""
+
+    # 多段拼接（JoinStringMulti）：按 string_1..N 依次拼接
+    if "joinstring" in lowered:
+        parts = []
+        keys = [key for key in inputs if str(key).startswith("string_")]
+        keys.sort(key=_string_index)
+        for key in keys:
+            part = _resolve_text(inputs.get(key), prompt, depth + 1)
+            if part:
+                parts.append(part)
+        delimiter = inputs.get("delimiter")
+        if parts:
+            return (delimiter if isinstance(delimiter, str) else "").join(parts)
+
+    # 文本来源节点
+    if "primitivestring" in lowered:
+        for key in ("value", "text", "prompt"):
+            text = _resolve_text(inputs.get(key, ""), prompt, depth + 1)
+            if text:
+                return text
+
+    # 分支开关（ComfySwitchNode 等）：优先 on_true，其次 on_false
+    if "switch" in lowered or "comfyswitch" in lowered:
+        for key in ("on_true", "on_false"):
+            text = _resolve_text(inputs.get(key), prompt, depth + 1)
+            if text:
+                return text
 
     # 提示词来自其它节点（MiniMax 导入、PrimitiveString 等）时取它最长的文本字段
     candidates = []
@@ -85,6 +129,16 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
             loose.append(candidate)
     if loose:
         return max(loose, key=len)
+
+    # 再兜底：递归其它连线输入（跳过模型 / 图像等资源），取最长文本
+    for key, candidate in inputs.items():
+        lowered_key = str(key).lower()
+        if "lora" in lowered_key or lowered_key in _RESOURCE_INPUTS:
+            continue
+        if isinstance(candidate, list):
+            text = _resolve_text(candidate, prompt, depth + 1)
+            if text:
+                return text
     return ""
 
 
@@ -102,6 +156,17 @@ def _sampler_texts(prompt) -> tuple[str, str]:
         inputs = node.get("inputs") or {}
         positive = _resolve_text(inputs.get("positive"), prompt)
         negative = _resolve_text(inputs.get("negative"), prompt)
+        if not positive and not negative:
+            # SamplerCustomAdvanced 之类通过 guider / conditioning 取条件
+            guider = inputs.get("guider") or inputs.get("conditioning")
+            if isinstance(guider, list) and len(guider) == 2:
+                target = prompt.get(str(guider[0]))
+                if isinstance(target, dict):
+                    target_inputs = target.get("inputs") or {}
+                    positive = _resolve_text(
+                        target_inputs.get("conditioning") or target_inputs.get("positive"),
+                        prompt,
+                    )
         if positive or negative:
             return positive, negative
 
@@ -420,26 +485,34 @@ def _collect_loras_from_workflow(workflow) -> list[dict]:
 # ---------------------------------------------------------------------------
 # 复杂工作流 / A1111 参数的提示词提取
 # ---------------------------------------------------------------------------
+_REJECT_PROMPT_EXT_RE = re.compile(
+    r"\.(?:safetensors|ckpt|pt|pth|bin|gguf|onnx|json|ya?ml|toml|py|exe|dll|zip|7z|rar|log|ini|cfg)$",
+    re.IGNORECASE,
+)
+
+
 def _looks_like_prompt(value) -> bool:
-    text = str(value or "").strip()
+    text = str(value or "").strip().strip("\"'")
     if len(text) < 20:
         return False
     if re.fullmatch(r"[\d\s.,+\-*/]+", text):
         return False
+    # 模型 / 配置文件、路径不能被当成提示词
+    if _REJECT_PROMPT_EXT_RE.search(text):
+        return False
+    if "\n" not in text and " " not in text and ("\\" in text or "/" in text):
+        return False
     return True
 
 
-def _workflow_texts(workflow) -> tuple[str, str]:
-    """从 UI 格式 workflow 沿采样器的 positive / negative 连线回溯文本。"""
-    if not isinstance(workflow, dict):
-        return "", ""
+def _index_graph(container) -> tuple[dict, dict]:
+    """把 UI 格式的 nodes / links 建立成便于回溯的索引。"""
     nodes = {}
-    for node in workflow.get("nodes") or []:
+    for node in container.get("nodes") or []:
         if isinstance(node, dict) and "id" in node:
             nodes[node["id"]] = node
-
     links = {}
-    for link in workflow.get("links") or []:
+    for link in container.get("links") or []:
         if isinstance(link, list) and len(link) >= 5:
             links[link[0]] = link
         elif isinstance(link, dict) and link.get("id") is not None:
@@ -447,19 +520,41 @@ def _workflow_texts(workflow) -> tuple[str, str]:
                 link.get("id"), link.get("origin_id"), link.get("origin_slot"),
                 link.get("target_id"), link.get("target_slot"), link.get("type"),
             ]
+    return nodes, links
 
-    def widget_text(node, relaxed=False) -> str:
-        widgets = node.get("widgets_values")
-        if not isinstance(widgets, list):
-            return ""
-        for value in widgets:
-            if isinstance(value, str) and value.strip():
-                if relaxed or _looks_like_prompt(value):
-                    return value.strip()
+
+def _widget_text(node, relaxed=False) -> str:
+    """取节点 widgets 里最长的、看起来像提示词的字符串。"""
+    widgets = node.get("widgets_values")
+    if not isinstance(widgets, list):
         return ""
+    best = ""
+    for value in widgets:
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if not text or len(text) <= len(best):
+            continue
+        if relaxed or _looks_like_prompt(text):
+            best = text
+    return best
 
-    def resolve(link_id, depth=0) -> str:
-        if depth > 12 or link_id is None:
+
+_TEXT_NODE_HINTS = ("string", "text", "primitive", "note", "prompt", "joinstring")
+
+
+def _is_text_node(node_type: str) -> bool:
+    return any(hint in node_type for hint in _TEXT_NODE_HINTS)
+
+
+def _graph_texts(container, subgraphs: dict, depth: int = 0) -> tuple[str, str]:
+    """沿采样器的 positive / negative 连线回溯文本，支持子图与拼接节点。"""
+    if depth > 6 or not isinstance(container, dict):
+        return "", ""
+    nodes, links = _index_graph(container)
+
+    def resolve(link_id, want="positive", level=0) -> str:
+        if level > 14 or link_id is None:
             return ""
         entry = links.get(link_id)
         if not entry:
@@ -467,25 +562,67 @@ def _workflow_texts(workflow) -> tuple[str, str]:
         node = nodes.get(entry[1])
         if not isinstance(node, dict):
             return ""
-
         node_type = str(node.get("type") or "").lower()
+        linked = {
+            item.get("name"): item.get("link")
+            for item in (node.get("inputs") or [])
+            if isinstance(item, dict) and item.get("name")
+        }
+
         if "cliptextencode" in node_type or "textencode" in node_type:
-            text = widget_text(node, relaxed=True)
-            if text:
-                return text
+            text = resolve(linked.get("text"), want, level + 1)
+            return text or _widget_text(node, relaxed=True)
 
-        inputs = [item for item in (node.get("inputs") or []) if isinstance(item, dict)]
+        if "joinstring" in node_type:
+            parts = []
+            keys = [key for key in linked if str(key).startswith("string_")]
+            keys.sort(key=_string_index)
+            for key in keys:
+                part = resolve(linked[key], want, level + 1)
+                if part:
+                    parts.append(part)
+            if parts:
+                delimiter = ""
+                widgets = node.get("widgets_values")
+                if isinstance(widgets, list):
+                    for value in widgets:
+                        if isinstance(value, str):
+                            delimiter = value
+                            break
+                return delimiter.join(parts)
+
+        if "comfyswitch" in node_type or "switch" in node_type:
+            for name in ("on_true", "on_false"):
+                text = resolve(linked.get(name), want, level + 1)
+                if text:
+                    return text
+
+        if "primitivestring" in node_type:
+            text = resolve(linked.get("value"), want, level + 1)
+            return text or _widget_text(node, relaxed=True)
+
+        # 子图节点：type 是子图的 id，提示词可能在子图内部的采样器，也可能在节点自身的 widgets
+        sub = subgraphs.get(str(node.get("type")))
+        if sub is not None:
+            widget = _widget_text(node, relaxed=False)
+            if widget:
+                return widget
+            inner_positive, inner_negative = _graph_texts(sub, subgraphs, depth + 1)
+            if want == "negative":
+                return inner_negative or inner_positive
+            return inner_positive or inner_negative
+
         preferred = ("conditioning", "text", "positive", "negative", "clip")
-        for item in sorted(inputs, key=lambda entry: 0 if entry.get("name") in preferred else 1):
-            if item.get("link") is None:
+        for name in sorted(linked, key=lambda key: 0 if key in preferred else 1):
+            if linked.get(name) is None:
                 continue
-            text = resolve(item["link"], depth + 1)
+            text = resolve(linked[name], want, level + 1)
             if text:
                 return text
 
-        if "string" in node_type or "text" in node_type or "primitive" in node_type:
-            return widget_text(node, relaxed=True)
-        return widget_text(node)
+        if _is_text_node(node_type):
+            return _widget_text(node, relaxed=True)
+        return ""
 
     for node in nodes.values():
         node_type = str(node.get("type") or "").lower()
@@ -496,8 +633,36 @@ def _workflow_texts(workflow) -> tuple[str, str]:
             for item in (node.get("inputs") or [])
             if isinstance(item, dict) and item.get("name")
         }
-        positive = resolve((inputs.get("positive") or {}).get("link"))
-        negative = resolve((inputs.get("negative") or {}).get("link"))
+        positive = resolve((inputs.get("positive") or {}).get("link"), "positive")
+        negative = resolve((inputs.get("negative") or {}).get("link"), "negative")
+        if not positive and not negative:
+            # SamplerCustomAdvanced 之类通过 guider / conditioning 取条件
+            for name in ("guider", "conditioning"):
+                item = inputs.get(name) or {}
+                if item.get("link") is not None:
+                    positive = resolve(item["link"], "positive")
+                    break
+        if positive or negative:
+            return positive, negative
+    return "", ""
+
+
+def _workflow_texts(workflow) -> tuple[str, str]:
+    """从 UI 格式 workflow（含子图定义）沿采样器的 positive / negative 连线回溯文本。"""
+    if not isinstance(workflow, dict):
+        return "", ""
+    subgraphs = {}
+    for entry in (workflow.get("definitions") or {}).get("subgraphs") or []:
+        if isinstance(entry, dict) and entry.get("id"):
+            subgraphs[str(entry["id"])] = entry
+
+    positive, negative = _graph_texts(workflow, subgraphs)
+    if positive or negative:
+        return positive, negative
+
+    # 顶层连线可能只指向子图边界，此时在子图内部继续找采样器
+    for sub in subgraphs.values():
+        positive, negative = _graph_texts(sub, subgraphs, 1)
         if positive or negative:
             return positive, negative
     return "", ""
