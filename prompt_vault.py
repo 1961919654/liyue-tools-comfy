@@ -78,10 +78,13 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
                 return text
         return ""
 
-    # 多段拼接（JoinStringMulti）：按 string_1..N 依次拼接
-    if "joinstring" in lowered:
+    # 文本合并节点（JoinStringMulti / LayerUtility: TextJoin）：拼接 text_N / string_N
+    if "joinstring" in lowered or "textjoin" in lowered:
         parts = []
-        keys = [key for key in inputs if str(key).startswith("string_")]
+        keys = [
+            key for key in inputs
+            if re.match(r"^(?:text|string)_\d+$", str(key), re.IGNORECASE)
+        ]
         keys.sort(key=_string_index)
         for key in keys:
             part = _resolve_text(inputs.get(key), prompt, depth + 1)
@@ -91,46 +94,44 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
         if parts:
             return (delimiter if isinstance(delimiter, str) else "").join(parts)
 
-    # 文本来源节点
-    if "primitivestring" in lowered:
-        for key in ("value", "text", "prompt"):
-            text = _resolve_text(inputs.get(key, ""), prompt, depth + 1)
-            if text:
-                return text
+    # 分支开关（ComfySwitchNode 等）：两路取更长的文本
+    if "switch" in lowered:
+        texts = [
+            _resolve_text(inputs.get(key), prompt, depth + 1)
+            for key in ("on_true", "on_false")
+        ]
+        texts = [text for text in texts if text]
+        if texts:
+            return max(texts, key=len)
 
-    # 分支开关（ComfySwitchNode 等）：优先 on_true，其次 on_false
-    if "switch" in lowered or "comfyswitch" in lowered:
-        for key in ("on_true", "on_false"):
-            text = _resolve_text(inputs.get(key), prompt, depth + 1)
-            if text:
-                return text
-
-    # 提示词来自其它节点（MiniMax 导入、PrimitiveString 等）时取它最长的文本字段
+    # 提示词来自其它节点（MiniMax 导入、PrimitiveString、CR Text、WeiLin 提示词 UI 等）
     candidates = []
-    for key in ("text", "prompt", "value", "positive_prompt", "orinalMessage", "prompt_text"):
+    for key in (
+        "text", "prompt", "value", "positive", "positive_prompt",
+        "orinalMessage", "prompt_text",
+    ):
         candidate = inputs.get(key)
         if isinstance(candidate, str) and _looks_like_prompt(candidate):
             candidates.append(candidate)
     if candidates:
         return max(candidates, key=len)
 
-    for key in ("text", "conditioning", "positive", "negative", "conditioning_1"):
-        if key in inputs:
-            text = _resolve_text(inputs[key], prompt, depth + 1)
-            if text:
-                return text
-
-    # 兜底：任意字符串输入中最长的提示词（如 K2EditorialBuilder 的 k2ed_提示词）
+    # 兜底：任意字符串输入中最长的提示词（跳过 LoRA / 模板 / JSON 结构）
     loose = []
     for key, candidate in inputs.items():
-        if "lora" in str(key).lower():
+        lowered_key = str(key).lower()
+        if "lora" in lowered_key or "temp" in lowered_key:
             continue
-        if isinstance(candidate, str) and _looks_like_prompt(candidate):
-            loose.append(candidate)
+        if not isinstance(candidate, str) or not _looks_like_prompt(candidate):
+            continue
+        if candidate.lstrip().startswith(("[", "{")):
+            continue
+        loose.append(candidate)
     if loose:
         return max(loose, key=len)
 
-    # 再兜底：递归其它连线输入（跳过模型 / 图像等资源），取最长文本
+    # 兜底：汇总所有可解析的连线分支，取最长文本（触发词不会盖过正文）
+    results = []
     for key, candidate in inputs.items():
         lowered_key = str(key).lower()
         if "lora" in lowered_key or lowered_key in _RESOURCE_INPUTS:
@@ -138,7 +139,9 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
         if isinstance(candidate, list):
             text = _resolve_text(candidate, prompt, depth + 1)
             if text:
-                return text
+                results.append(text)
+    if results:
+        return max(results, key=len)
     return ""
 
 
@@ -535,6 +538,9 @@ def _widget_text(node, relaxed=False) -> str:
         text = value.strip()
         if not text or len(text) <= len(best):
             continue
+        # 跳过 JSON 结构（如 WeiLin 提示词 UI 的 token 列表）
+        if text.startswith(("[", "{")):
+            continue
         if relaxed or _looks_like_prompt(text):
             best = text
     return best
@@ -573,9 +579,12 @@ def _graph_texts(container, subgraphs: dict, depth: int = 0) -> tuple[str, str]:
             text = resolve(linked.get("text"), want, level + 1)
             return text or _widget_text(node, relaxed=True)
 
-        if "joinstring" in node_type:
+        if "joinstring" in node_type or "textjoin" in node_type:
             parts = []
-            keys = [key for key in linked if str(key).startswith("string_")]
+            keys = [
+                key for key in linked
+                if re.match(r"^(?:text|string)_\d+$", str(key), re.IGNORECASE)
+            ]
             keys.sort(key=_string_index)
             for key in keys:
                 part = resolve(linked[key], want, level + 1)
@@ -592,10 +601,13 @@ def _graph_texts(container, subgraphs: dict, depth: int = 0) -> tuple[str, str]:
                 return delimiter.join(parts)
 
         if "comfyswitch" in node_type or "switch" in node_type:
-            for name in ("on_true", "on_false"):
-                text = resolve(linked.get(name), want, level + 1)
-                if text:
-                    return text
+            texts = [
+                resolve(linked.get(name), want, level + 1)
+                for name in ("on_true", "on_false")
+            ]
+            texts = [text for text in texts if text]
+            if texts:
+                return max(texts, key=len)
 
         if "primitivestring" in node_type:
             text = resolve(linked.get("value"), want, level + 1)
@@ -612,13 +624,17 @@ def _graph_texts(container, subgraphs: dict, depth: int = 0) -> tuple[str, str]:
                 return inner_negative or inner_positive
             return inner_positive or inner_negative
 
-        preferred = ("conditioning", "text", "positive", "negative", "clip")
+        # 汇总所有连线分支，取最长文本（触发词不会盖过正文）
+        results = []
+        preferred = ("conditioning", "text", "positive", "negative")
         for name in sorted(linked, key=lambda key: 0 if key in preferred else 1):
             if linked.get(name) is None:
                 continue
             text = resolve(linked[name], want, level + 1)
             if text:
-                return text
+                results.append(text)
+        if results:
+            return max(results, key=len)
 
         if _is_text_node(node_type):
             return _widget_text(node, relaxed=True)
@@ -728,6 +744,27 @@ def _load_image_tensor(path: Path) -> torch.Tensor:
             elif image.size != size:
                 continue
             array = np.asarray(image, dtype=np.float32) / 255.0
+            frames.append(torch.from_numpy(array).unsqueeze(0))
+    if not frames:
+        raise ValueError(f"无法读取图片：{path.name}")
+    return torch.cat(frames, dim=0)
+
+
+def _load_mask_tensor(path: Path) -> torch.Tensor:
+    """读取图片的遮罩：有 alpha 时取反（与 LoadImage 一致），否则全 0。"""
+    frames = []
+    size = None
+    with Image.open(path) as source:
+        for frame in ImageSequence.Iterator(source):
+            if size is None:
+                size = frame.size
+            elif frame.size != size:
+                continue
+            if frame.mode in ("RGBA", "LA") or "transparency" in frame.info:
+                alpha = frame.convert("RGBA").getchannel("A")
+                array = 1.0 - np.asarray(alpha, dtype=np.float32) / 255.0
+            else:
+                array = np.zeros((frame.height, frame.width), dtype=np.float32)
             frames.append(torch.from_numpy(array).unsqueeze(0))
     if not frames:
         raise ValueError(f"无法读取图片：{path.name}")
@@ -1005,8 +1042,8 @@ class PromptVaultLoad:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "STRING", "STRING", "STRING", "STRING")
-    RETURN_NAMES = ("image", "正向提示词", "负向提示词", "LoRA组合", "元数据(JSON)")
+    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "STRING", "STRING", "STRING")
+    RETURN_NAMES = ("image", "遮罩", "正向提示词", "负向提示词", "LoRA组合", "元数据(JSON)")
     FUNCTION = "load"
     CATEGORY = "漓月"
     DESCRIPTION = "从图库面板选择图片，输出图片和它保存的提示词。"
@@ -1038,6 +1075,7 @@ class PromptVaultLoad:
         }
         return (
             image,
+            _load_mask_tensor(path),
             info["positive"],
             info["negative"],
             _format_lora_tags(info["loras"]),
@@ -1147,11 +1185,11 @@ class PromptVaultLoraApply:
 
 
 NODE_CLASS_MAPPINGS = {
-    "PromptVaultLoad": PromptVaultLoad,
+    "LiyueGalleryLoadImage": PromptVaultLoad,
     "PromptVaultLoraApply": PromptVaultLoraApply,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "PromptVaultLoad": "图库提取",
+    "LiyueGalleryLoadImage": "图库提取",
     "PromptVaultLoraApply": "应用 LoRA 组合",
 }

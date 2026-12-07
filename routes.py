@@ -407,6 +407,21 @@ def _import_sync(name: str, dest: str) -> str:
     return str(target)
 
 
+def _stage_for_view_sync(path: Path) -> str:
+    """把图库图片复制到 input 根目录，返回 /view 能直接读取的文件名。"""
+    digest = hashlib.sha1(str(path.resolve()).encode("utf-8")).hexdigest()[:12]
+    target = Path(folder_paths.get_input_directory()) / f"liyue_gallery_{digest}{path.suffix.lower()}"
+    try:
+        stat = target.stat()
+        source_stat = path.stat()
+        if stat.st_size == source_stat.st_size and stat.st_mtime >= source_stat.st_mtime:
+            return target.name
+    except OSError:
+        pass
+    shutil.copy2(path, target)
+    return target.name
+
+
 def _pick_directory_sync(initial: str = "") -> str:
     start = str(initial or "").strip()
     if not start or not Path(start).is_dir():
@@ -660,6 +675,18 @@ def register_routes():
         if not path.is_file():
             return web.json_response({"error": "文件不存在"}, status=404)
         return web.json_response({"path": str(path)})
+
+    @routes.get("/prompt_vault/stage_for_view")
+    async def stage_for_view(request):
+        raw = str(request.query.get("path") or "")
+        path = Path(raw)
+        if not path.is_file() or not _is_allowed(path):
+            return web.json_response({"error": "图片不存在或不在图库范围内"}, status=404)
+        try:
+            name = await asyncio.to_thread(_stage_for_view_sync, path)
+        except OSError as exc:
+            return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"filename": name})
 
     @routes.get("/prompt_vault/pick_dir")
     async def pick_dir(request):

@@ -1,7 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const NODE_NAME = "PromptVaultLoad";
+const NODE_NAMES = new Set(["LiyueGalleryLoadImage"]);
 const PAGE_SIZE = 60;
 
 const STYLE = `
@@ -35,14 +35,6 @@ const STYLE = `
     linear-gradient(135deg, transparent 0 55%, #9a9a9a 55% 62%, transparent 62% 70%, #9a9a9a 70% 77%, transparent 77% 85%, #9a9a9a 85% 92%, transparent 92%);
 }
 .pv-resize-se:hover { opacity: 1; }
-.pv-node-preview {
-  width: 100%; height: 100%; min-height: 210px;
-  display: flex; align-items: center; justify-content: center;
-  background: #111; border-radius: 6px; overflow: hidden;
-}
-.pv-node-preview img {
-  max-width: 100%; max-height: 100%; object-fit: contain; display: block;
-}
 .pv-head { display: flex; align-items: center; justify-content: space-between; }
 .pv-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .pv-close {
@@ -243,45 +235,6 @@ const STYLE = `
 }
 .pv-confirm:hover { background: #3b7be8; }
 .pv-confirm:disabled { opacity: .45; cursor: default; }
-.pv-img-menu {
-  position: fixed; z-index: 100002; min-width: 172px; padding: 4px;
-  background: var(--comfy-menu-bg, #202124); color: var(--input-text, #e6e6e6);
-  border: 1px solid var(--border-color, #4a4a4a); border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
-  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-.pv-img-menu button {
-  display: block; width: 100%; text-align: left;
-  padding: 7px 12px; border: 0; border-radius: 5px; cursor: pointer;
-  background: transparent; color: inherit; font: inherit;
-}
-.pv-img-menu button:hover { background: #3a3f4b; }
-.pv-img-menu-sep { height: 1px; margin: 4px 6px; background: #3a3a3a; }
-.pv-meta-mask {
-  position: fixed; inset: 0; z-index: 100003;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px);
-}
-.pv-meta-dialog {
-  width: min(760px, 92vw); max-height: 84vh;
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 14px 16px; box-sizing: border-box;
-  background: var(--comfy-menu-bg, #1c1c1c); color: var(--input-text, #e6e6e6);
-  border: 1px solid var(--border-color, #3a3a3a); border-radius: 12px;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
-  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-.pv-meta-head { display: flex; align-items: center; justify-content: space-between; }
-.pv-meta-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
-.pv-meta-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; }
-.pv-meta-section { display: flex; flex-direction: column; gap: 4px; }
-.pv-meta-label { color: #9aa0aa; font-size: 12px; }
-.pv-meta-text {
-  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto;
-  padding: 8px 10px; border: 1px solid #33363c; border-radius: 8px;
-  background: var(--comfy-input-bg, #141414);
-}
-.pv-meta-facts { display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; }
 `;
 
 function installStyle() {
@@ -388,7 +341,7 @@ function formatDate(timestamp) {
 }
 
 // ---------------------------------------------------------------------------
-// 节点预览图的右键菜单（打开 / 复制 / 保存 / 查看元数据）
+// 节点预览图（自定义区域）的右键菜单：打开 / 复制 / 保存 / 查看元数据
 // ---------------------------------------------------------------------------
 let imageMenu = null;
 let imageMenuCleanup = null;
@@ -433,7 +386,7 @@ function saveImageFile(url, name) {
   link.remove();
 }
 
-function openImageMenu(event, path) {
+function openImageMenu(event, path, node) {
   closeImageMenu();
   const menu = el("div", "pv-img-menu");
   const item = (label, action) => {
@@ -451,6 +404,20 @@ function openImageMenu(event, path) {
   item("保存图像", () => saveImageFile(fileUrl, baseName(path)));
   menu.append(el("div", "pv-img-menu-sep"));
   item("查看元数据", () => showImageMetadata(path));
+
+  // 同时把节点自身的扩展菜单项（BLUEBOX / SAM 等插件注入的）合并进来
+  try {
+    const extras = [];
+    node?.getExtraMenuOptions?.(app.canvas, extras);
+    for (const option of extras) {
+      const label = typeof option?.content === "string" ? option.content : "";
+      if (!label || typeof option.callback !== "function") continue;
+      if (/(打开图像|复制图像|保存图像|查看元数据)/.test(label)) continue;
+      item(label, () => option.callback(null, []));
+    }
+  } catch (error) {
+    /* 插件菜单获取失败时忽略 */
+  }
 
   document.body.append(menu);
   const rect = menu.getBoundingClientRect();
@@ -550,22 +517,45 @@ function installNode(node) {
   if (pathWidget.inputEl) pathWidget.inputEl.style.display = "none";
   if (pathWidget.element) pathWidget.element.style.display = "none";
 
+  // 兼容节点（类名含 LoadImage）额外维护一个 image 控件，供 BLUEBOX 等插件读取
+  const classKey = String(node.comfyClass || node.type || "").toLowerCase();
+  const wantsViewImage = classKey.includes("loadimage");
+  let imageWidget = null;
+  if (wantsViewImage) {
+    imageWidget = node.widgets?.find(widget => widget.name === "image") || null;
+    if (!imageWidget) {
+      imageWidget = node.addWidget("text", "image", "", () => {}, { serialize: true });
+    }
+    imageWidget.computeSize = () => [0, -4];
+    imageWidget.draw = () => {};
+    if (imageWidget.inputEl) imageWidget.inputEl.style.display = "none";
+    if (imageWidget.element) imageWidget.element.style.display = "none";
+  }
+
+  async function stageForView(path) {
+    if (!imageWidget) return;
+    try {
+      const response = await api.fetchApi(
+        `/prompt_vault/stage_for_view?path=${encodeURIComponent(path)}`
+      );
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data.filename) {
+        imageWidget.value = data.filename;
+        node.setDirtyCanvas?.(true, false);
+      }
+    } catch (error) {
+      /* 插件读取不到时忽略 */
+    }
+  }
+
   const button = node.addWidget("button", "打开图库面板", null, () => openPanel(node, pathWidget), { serialize: false });
   button.serialize = false;
 
   let hasImage = false;
-  const previewWrap = document.createElement("div");
-  previewWrap.className = "pv-node-preview";
-  previewWrap.style.display = "none";
+  // 只用一张官方样式预览图：登记到 node.imgs，由前端原生渲染并接管右键菜单
   const previewImage = document.createElement("img");
-  previewWrap.append(previewImage);
-  node.addDOMWidget("pv_preview", "prompt_vault_preview", previewWrap, {
-    serialize: false,
-    hideOnZoom: false,
-    margin: 8,
-    getMinHeight: () => (hasImage ? 230 : 0),
-    getMaxHeight: () => 230,
-  });
+  previewImage.decoding = "async";
 
   let currentPath = "";
   function updatePreview(path) {
@@ -577,10 +567,16 @@ function installNode(node) {
     hasImage = next;
     if (!text) {
       previewImage.removeAttribute("src");
-      previewWrap.style.display = "none";
+      delete previewImage.dataset.fileUrl;
+      if (imageWidget) imageWidget.value = "";
+      node.imgs = [];
     } else {
-      previewWrap.style.display = "flex";
-      previewImage.src = imageUrl(`/prompt_vault/thumb?path=${encodeURIComponent(text)}&v=${Date.now()}&s=1024`);
+      const fileUrl = imageUrl(`/prompt_vault/file?path=${encodeURIComponent(text)}`);
+      previewImage.dataset.fileUrl = fileUrl;
+      previewImage.src = fileUrl;
+      node.imgs = [previewImage];
+      node.imageIndex = 0;
+      void stageForView(text);
     }
     if (changed) {
       node.setSize([node.size[0], hasImage ? 360 : 96]);
@@ -629,23 +625,6 @@ function installNode(node) {
       alert(`获取图片路径失败：${error}`);
     }
   }
-
-  previewWrap.addEventListener("dragover", event => {
-    event.preventDefault();
-    event.stopPropagation();
-  });
-  previewWrap.addEventListener("drop", event => {
-    event.preventDefault();
-    event.stopPropagation();
-    const file = [...(event.dataTransfer?.files || [])].find(isImageFile);
-    if (file) void loadDroppedFile(file);
-  });
-  previewWrap.addEventListener("contextmenu", event => {
-    if (!hasImage || !currentPath) return;
-    event.preventDefault();
-    event.stopPropagation();
-    openImageMenu(event, currentPath);
-  });
 
   node.onDragOver = function () { return true; };
   const dragDrop = node.onDragDrop;
@@ -1680,7 +1659,7 @@ function refreshPreview(panel) {
 app.registerExtension({
   name: "liyue.tools.comfy",
   async beforeRegisterNodeDef(nodeType, nodeData) {
-    if (nodeData.name !== NODE_NAME) return;
+    if (!NODE_NAMES.has(nodeData.name)) return;
     const created = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
       created?.apply(this, arguments);
