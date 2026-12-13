@@ -1185,6 +1185,72 @@ def register_routes():
         _save_presets(presets)
         return web.json_response({"success": True, "presets": presets})
 
+    @routes.post("/liyue_lora/preset_import")
+    async def preset_import(request):
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "配方文件格式无效"}, status=400)
+        incoming = (data or {}).get("presets") if isinstance(data, dict) else data
+        if not isinstance(incoming, list) or not incoming:
+            return web.json_response({"error": "文件里没有配方"}, status=400)
+        payload = data if isinstance(data, dict) else {}
+
+        presets = _load_presets()
+        names = {item["name"] for item in presets}
+        folders = _load_folders()
+        dirty = False
+
+        def add_folder(folder: str) -> None:
+            nonlocal dirty
+            parts = folder.split("/")
+            for index in range(1, len(parts) + 1):
+                candidate = "/".join(parts[:index])
+                if candidate not in folders:
+                    folders.append(candidate)
+                    dirty = True
+
+        for item in payload.get("folders") or []:
+            folder = _norm_folder(item)
+            if folder:
+                add_folder(folder)
+
+        added = skipped = 0
+        for item in incoming:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            rows = _clean_rows(item.get("rows"))
+            if not name or not rows:
+                continue
+            if name in names:
+                skipped += 1
+                continue
+            folder = _norm_folder(item.get("folder"))
+            presets.append({
+                "name": name,
+                "rows": rows,
+                "groups": _clean_groups(item.get("groups")),
+                "folder": folder,
+                "updated": int(time.time()),
+            })
+            names.add(name)
+            added += 1
+            dirty = True
+            if folder:
+                add_folder(folder)
+
+        if dirty:
+            presets.sort(key=lambda item: item["name"].lower())
+            _save_presets(presets, folders)
+        return web.json_response({
+            "success": True,
+            "added": added,
+            "skipped": skipped,
+            "presets": presets,
+            "folders": sorted(set(folders)),
+        })
+
     @routes.get("/liyue_lora/settings")
     async def settings_get(request):
         data = _settings()

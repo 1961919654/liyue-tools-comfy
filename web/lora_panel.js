@@ -107,6 +107,13 @@ const TEXT = {
     moveToGroup: "移入配方",
     recipeName: "配方名称",
     recipeCreated: "已保存配方「{name}」",
+    exportRecipes: "导出配方",
+    importRecipes: "导入配方",
+    exportDone: "已导出 {n} 个配方",
+    exportEmpty: "还没有配方，没有可导出的内容",
+    importDone: "导入完成：新增 {n} 个，跳过 {m} 个同名",
+    importBad: "这不是配方文件",
+    importFailed: "导入失败：{msg}",
     addedToRecipe: "已把 {n} 项加入配方「{name}」",
     applyRecipe: "套用到节点",
     replaceRecipe: "替换节点列表",
@@ -258,6 +265,13 @@ const TEXT = {
     duplicateDone: "Duplicated {n} item(s)",
     delDone: "Deleted {n} item(s)",
     recipeCreated: "Recipe “{name}” saved",
+    exportRecipes: "Export recipes",
+    importRecipes: "Import recipes",
+    exportDone: "Exported {n} recipe(s)",
+    exportEmpty: "No recipes to export",
+    importDone: "Import done: {n} added, {m} duplicate(s) skipped",
+    importBad: "This is not a recipe file",
+    importFailed: "Import failed: {msg}",
     addedToRecipe: "{n} item(s) added to recipe “{name}”",
     applyRecipe: "Apply to node",
     replaceRecipe: "Replace node list",
@@ -1793,19 +1807,84 @@ function ensurePanel() {
   const presetHead = el("div", "ll-head");
   presetHead.append(el("div", "ll-label", text.presets));
   const presetHeadActions = el("div", "ll-head-actions");
+  const recipeImportButton = el("button", "ll-icon", "⇩");
+  recipeImportButton.type = "button";
+  recipeImportButton.title = text.importRecipes;
+  const recipeExportButton = el("button", "ll-icon", "⇧");
+  recipeExportButton.type = "button";
+  recipeExportButton.title = text.exportRecipes;
   const folderAddButton = el("button", "ll-icon", "＋");
   folderAddButton.type = "button";
   folderAddButton.title = text.newFolder;
   const folderDeleteButton = el("button", "ll-icon", "×");
   folderDeleteButton.type = "button";
   folderDeleteButton.title = text.deleteFolder;
-  presetHeadActions.append(folderAddButton, folderDeleteButton);
+  presetHeadActions.append(
+    recipeImportButton, recipeExportButton, folderAddButton, folderDeleteButton);
   presetHead.append(presetHeadActions);
   const folderLabel = el("div", "ll-preset-folder", fmt(text.saveTo, { name: text.rootFolder }));
   const presetList = el("div", "ll-preset-list");
   const presetHint = el("div", "ll-label", text.presetApply);
-  presetsSection.append(presetHead, folderLabel, presetList, presetHint);
+  const recipeFileInput = el("input");
+  recipeFileInput.type = "file";
+  recipeFileInput.accept = ".json,application/json";
+  recipeFileInput.style.display = "none";
+  presetsSection.append(presetHead, folderLabel, presetList, presetHint, recipeFileInput);
   left.append(presetsSection);
+
+  recipeExportButton.addEventListener("click", async () => {
+    try {
+      const data = await getJson("/liyue_lora/presets");
+      const presets = data.presets || [];
+      if (!presets.length) {
+        toast(text.exportEmpty);
+        return;
+      }
+      const payload = {
+        app: "liyue-tools-comfy",
+        kind: "lora-recipes",
+        version: 1,
+        exported: new Date().toISOString(),
+        folders: data.folders || [],
+        presets,
+      };
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = el("a");
+      link.href = url;
+      link.download = `liyue-recipes-${stamp}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(fmt(text.exportDone, { n: presets.length }), true);
+    } catch (error) {
+      toast(fmt(text.importFailed, { msg: error?.message || error }));
+    }
+  });
+
+  recipeImportButton.addEventListener("click", () => recipeFileInput.click());
+  recipeFileInput.addEventListener("change", async () => {
+    const file = recipeFileInput.files?.[0];
+    recipeFileInput.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const presets = Array.isArray(parsed) ? parsed : parsed?.presets;
+      if (!Array.isArray(presets)) throw new Error(text.importBad);
+      const data = await postJson("/liyue_lora/preset_import", {
+        presets,
+        folders: Array.isArray(parsed?.folders) ? parsed.folders : [],
+      });
+      state.presets = data.presets || [];
+      state.folders = data.folders || [];
+      renderPresets();
+      toast(fmt(text.importDone, { n: data.added || 0, m: data.skipped || 0 }), true);
+    } catch (error) {
+      toast(fmt(text.importFailed, { msg: error?.message || error }));
+    }
+  });
 
   const detailColumn = el("aside", "ll-col-detail");
   detailColumn.append(el("div", "ll-label", text.detail));
