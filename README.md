@@ -10,6 +10,10 @@ ComfyUI 提示词 / LoRA 工具节点：从图片元数据读取提示词与 LoR
 
 ![节点总览](docs/images/preview-nodes.png)
 
+H3 图片加载器：提示词、图片、分辨率三个开关，配合宽高比 / 边长 / 百万像素与对齐倍数使用（截图为改名前的标题）。
+
+![H3 图片加载器](docs/images/preview-h3-image-loader.png)
+
 漓月 LoRA 库：左侧文件夹与配方、中间缩略图库、右侧 Civitai 详情；右下角是「套用到节点 / 替换节点列表」。
 
 ![漓月 LoRA 库](docs/images/preview-lora-library.png)
