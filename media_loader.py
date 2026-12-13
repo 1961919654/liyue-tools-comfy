@@ -191,7 +191,7 @@ class MediaLoader:
     RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 11))
     FUNCTION = "build"
     CATEGORY = "漓月"
-    DESCRIPTION = "H3图片加速器：从本机导入最多十张图片，输出宽高、提示词与图像，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
+    DESCRIPTION = "H3图片加载器：从本机导入最多十张图片，输出宽高、提示词与图像，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
 
     def build(self, prompt, aspect_ratio, edge_limit, edge_resolution,
               resolution_mode="边长像素", megapixels=1.0, round_to_multiple=32,
@@ -287,5 +287,5 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "LiyueMediaLoader": "H3图片加速器",
+    "LiyueMediaLoader": "H3图片加载器",
 }
