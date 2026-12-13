@@ -4,7 +4,6 @@ import { openGalleryPicker } from "./prompt_vault.js";
 
 const NODE_NAME = "LiyueLoraPanel";
 const GALLERY_NODE = "LiyueGalleryLoadImage";
-const MIN_ROW_HEIGHT = 46;
 const MAX_ROWS_HEIGHT = 320;
 
 const TEXT = {
@@ -1229,8 +1228,7 @@ function installNode(node) {
 
   function rowHeight() {
     const rows = readRows(node);
-    const visible = rows.length + 1;
-    return Math.min(MAX_ROWS_HEIGHT + 60, Math.max(MIN_ROW_HEIGHT + 28, visible * 44 + 34));
+    return Math.min(MAX_ROWS_HEIGHT + 60, Math.max(84, 28 + rows.length * 44 + 8));
   }
 
   const domWidget = node.addDOMWidget?.("liyue_lora_rows", "div", container, {
@@ -1477,10 +1475,14 @@ function installNode(node) {
   function grow() {
     requestAnimationFrame(() => {
       try {
-        const needed = rowHeight();
-        const width = Math.max(Number(node.size?.[0] || 0), 420);
-        if (Number(node.size?.[1] || 0) < needed + 150) {
-          node.setSize([width, needed + 180]);
+        const size = node.size || [0, 0];
+        const width = Math.max(Number(size[0] || 0), 380);
+        const computed = node.computeSize?.();
+        const target = Math.max(160, Number(computed?.[1]) || rowHeight() + 130);
+        let height = Number(size[1] || 0);
+        if (height < target || height > target + 60) height = target;
+        if (width !== Number(size[0] || 0) || height !== Number(size[1] || 0)) {
+          node.setSize([width, height]);
         }
         const widget = node.widgets?.find(item => item.name === "liyue_lora_rows");
         if (widget) {
