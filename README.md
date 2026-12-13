@@ -4,6 +4,24 @@ ComfyUI 提示词 / LoRA 工具节点：从图片元数据读取提示词与 LoR
 
 分类：`漓月`
 
+## 界面预览
+
+节点总览：LoRA 面板、H3 图片加载器、提示词载入、图库提取、应用 LoRA 组合。
+
+![节点总览](docs/images/preview-nodes.png)
+
+漓月 LoRA 库：左侧文件夹与配方、中间缩略图库、右侧 Civitai 详情；右下角是「套用到节点 / 替换节点列表」。
+
+![漓月 LoRA 库](docs/images/preview-lora-library.png)
+
+漓月图库：文件夹树、瀑布流缩略图、提示词与 LoRA 详情，支持搜索、排序和多选删除。
+
+![漓月图库](docs/images/preview-gallery.png)
+
+资产提示词：按「系统提示词 / 编辑提示词 / 文生提示词」分开存放，可导入导出 TXT 与整库备份。
+
+![资产提示词](docs/images/preview-prompt-assets.png)
+
 ## 节点
 
 ### 图库提取
