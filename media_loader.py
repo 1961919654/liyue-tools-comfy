@@ -183,6 +183,7 @@ class MediaLoader:
                 # 保留在末尾，兼容源节点已有工作流的控件顺序。
                 "custom_width": ("INT", {"default": 1024, "min": 1, "max": 32768, "step": 1}),
                 "custom_height": ("INT", {"default": 1024, "min": 1, "max": 32768, "step": 1}),
+                "enable_prompt": ("BOOLEAN", {"default": True}),
             },
         }
 
@@ -190,14 +191,14 @@ class MediaLoader:
     RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 11))
     FUNCTION = "build"
     CATEGORY = "漓月"
-    DESCRIPTION = "h3媒体加载器：从本机导入最多十张图片，输出宽高、提示词与图像，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
+    DESCRIPTION = "H3图片加速器：从本机导入最多十张图片，输出宽高、提示词与图像，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
 
     def build(self, prompt, aspect_ratio, edge_limit, edge_resolution,
               resolution_mode="边长像素", megapixels=1.0, round_to_multiple=32,
               enable_images=False, limit_image_max_edge=False,
               image_max_edge=2048, enable_resolution=False,
               use_image1_resolution=False, image_snap_multiple="OFF", images="",
-              custom_width=1024, custom_height=1024):
+              custom_width=1024, custom_height=1024, enable_prompt=True):
         if aspect_ratio not in _ASPECTS:
             raise ValueError(f"Unknown aspect ratio: {aspect_ratio}")
         if resolution_mode not in ("边长像素", "百万像素", "自定义宽高"):
@@ -286,5 +287,5 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "LiyueMediaLoader": "h3媒体加载器",
+    "LiyueMediaLoader": "H3图片加速器",
 }

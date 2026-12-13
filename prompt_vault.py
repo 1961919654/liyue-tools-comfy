@@ -11,9 +11,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -899,6 +901,21 @@ def _resolve_image_path(image_path) -> Path:
     return path
 
 
+def stage_image_for_preview(path: Path) -> str:
+    """把图片复制到 input 根目录并返回文件名，供 /view 预览与插件读取。"""
+    digest = hashlib.sha1(str(path.resolve()).encode("utf-8")).hexdigest()[:12]
+    target = Path(folder_paths.get_input_directory()) / f"liyue_gallery_{digest}{path.suffix.lower()}"
+    try:
+        stat = target.stat()
+        source_stat = path.stat()
+        if stat.st_size == source_stat.st_size and stat.st_mtime >= source_stat.st_mtime:
+            return target.name
+    except OSError:
+        pass
+    shutil.copy2(path, target)
+    return target.name
+
+
 def _resolve_save_dir(value) -> Path:
     text = str(value or "").strip()
     if not text or text in ("默认", "default", "Default"):
@@ -1042,8 +1059,8 @@ class PromptVaultLoad:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "STRING", "STRING", "STRING")
-    RETURN_NAMES = ("image", "遮罩", "正向提示词", "负向提示词", "LoRA组合", "元数据(JSON)")
+    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "STRING", "INT", "INT", "STRING", "STRING")
+    RETURN_NAMES = ("image", "遮罩", "正向提示词", "负向提示词", "宽度", "高度", "LoRA组合", "元数据(JSON)")
     FUNCTION = "load"
     CATEGORY = "漓月"
     DESCRIPTION = "从图库面板选择图片，输出图片和它保存的提示词。"
@@ -1073,14 +1090,27 @@ class PromptVaultLoad:
             "width": int(image.shape[2]),
             "height": int(image.shape[1]),
         }
-        return (
-            image,
-            _load_mask_tensor(path),
-            info["positive"],
-            info["negative"],
-            _format_lora_tags(info["loras"]),
-            json.dumps(meta, ensure_ascii=False),
-        )
+        preview_name = stage_image_for_preview(path)
+        width = int(image.shape[2])
+        height = int(image.shape[1])
+        return {
+            # Nodes 2.0 只认执行输出里的图片，这里回传一份 input 目录下的预览图
+            "ui": {
+                "images": [
+                    {"filename": preview_name, "subfolder": "", "type": "input"},
+                ],
+            },
+            "result": (
+                image,
+                _load_mask_tensor(path),
+                info["positive"],
+                info["negative"],
+                width,
+                height,
+                _format_lora_tags(info["loras"]),
+                json.dumps(meta, ensure_ascii=False),
+            ),
+        }
 
 
 class PromptVaultLoraApply:

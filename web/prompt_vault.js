@@ -543,6 +543,17 @@ function installNode(node) {
       if (data.filename) {
         imageWidget.value = data.filename;
         node.setDirtyCanvas?.(true, false);
+        // Nodes 2.0 的预览来自执行输出缓存，这里同步一份，选中后立即显示
+        try {
+          if (app.nodeOutputs) {
+            app.nodeOutputs[node.id] = {
+              images: [{ filename: data.filename, subfolder: "", type: "input" }],
+            };
+            app.canvas?.setDirty?.(true, true);
+          }
+        } catch (error) {
+          /* 输出缓存不可写时忽略 */
+        }
       }
     } catch (error) {
       /* 插件读取不到时忽略 */
@@ -570,6 +581,11 @@ function installNode(node) {
       delete previewImage.dataset.fileUrl;
       if (imageWidget) imageWidget.value = "";
       node.imgs = [];
+      try {
+        if (app.nodeOutputs) delete app.nodeOutputs[node.id];
+      } catch (error) {
+        /* 忽略 */
+      }
     } else {
       const fileUrl = imageUrl(`/prompt_vault/file?path=${encodeURIComponent(text)}`);
       previewImage.dataset.fileUrl = fileUrl;
@@ -1645,6 +1661,12 @@ function openPanel(node, pathWidget) {
   refreshPreview(panel);
   panel.expanded.add(`src:${panel.state.source}`);
   void panel.loadForest().then(() => panel.loadItems(true));
+}
+
+// 给 LoRA 面板复用：打开图库，选中图片后把路径交给回调，不写回任何节点。
+export function openGalleryPicker(onPick) {
+  const stub = { __pvUpdatePreview() {}, setDirtyCanvas() {} };
+  openPanel(stub, { value: "", callback: onPick });
 }
 
 function refreshPreview(panel) {

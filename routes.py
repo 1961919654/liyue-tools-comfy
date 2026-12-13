@@ -26,7 +26,7 @@ try:
 except Exception:  # 独立脚本里 import 本包时没有这些依赖
     PromptServer = None
 
-from .prompt_vault import IMAGE_EXTS, read_prompt
+from .prompt_vault import IMAGE_EXTS, read_prompt, stage_image_for_preview
 
 _SAFE_NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _MAX_SCAN = 20000
@@ -409,17 +409,7 @@ def _import_sync(name: str, dest: str) -> str:
 
 def _stage_for_view_sync(path: Path) -> str:
     """把图库图片复制到 input 根目录，返回 /view 能直接读取的文件名。"""
-    digest = hashlib.sha1(str(path.resolve()).encode("utf-8")).hexdigest()[:12]
-    target = Path(folder_paths.get_input_directory()) / f"liyue_gallery_{digest}{path.suffix.lower()}"
-    try:
-        stat = target.stat()
-        source_stat = path.stat()
-        if stat.st_size == source_stat.st_size and stat.st_mtime >= source_stat.st_mtime:
-            return target.name
-    except OSError:
-        pass
-    shutil.copy2(path, target)
-    return target.name
+    return stage_image_for_preview(path)
 
 
 def _pick_directory_sync(initial: str = "") -> str:

@@ -23,6 +23,8 @@ ComfyUI 提示词 / LoRA 工具节点：从图片元数据读取提示词与 LoR
 | image | 图片 |
 | 正向提示词 | 正向提示词（已剔除 `<lora:...>` 标签） |
 | 负向提示词 | 负向提示词 |
+| 宽度 | 图片宽度（像素） |
+| 高度 | 图片高度（像素） |
 | LoRA组合 | `<lora:名字:权重>` 文本，可直接接 LoraManager 的语法输入或本插件的「应用 LoRA 组合」 |
 | 元数据(JSON) | 来源文件、checkpoint、seed、尺寸等 |
 
@@ -34,6 +36,46 @@ ComfyUI 提示词 / LoRA 工具节点：从图片元数据读取提示词与 LoR
 - 输出：叠加后的模型、CLIP、应用报告
 - 缺失的 LoRA 默认跳过并在报告中列出；关闭 `skip_missing` 会直接报错
 - 查找顺序：完整相对路径 → 自动补扩展名 → 按文件名在所有子目录中匹配
+
+### 漓月 LoRA 面板
+
+画布上直接排列 LoRA，从 `models/loras` 里挑模型，一行一个。
+
+- 节点上点击「打开 LoRA 库」：左侧文件夹树 + 中间缩略图网格（多选）+ 右侧预设与收藏
+- 每行显示缩略图、文件名、权重滑条、启用开关；权重范围 `-2 ~ 2`，步进 `0.01`
+- 预设：单击套用（追加）、双击替换整个列表；`×` 删除
+- 「从图库导入」：直接打开图库面板挑一张图，解析它的 LoRA 组合加进列表
+- 「图库提取」节点上多一个「发送 LoRA 组合到面板」，一键把解析结果送进面板
+- 拖图片 / 工作流 `.json` 到节点上，也能直接导入 LoRA
+- 「扫描画布缺失」：找出画布里引用了但本地没有的 LoRA，按「路径 → 同名 → 归一化 → 相似度」给候选，100% 同名可一键替换
+- 缩略图优先读模型同目录的 `png/jpg/webp`，视频预览（`mp4` 等）自动抽第一帧
+- 「☁」按 SHA256 从 Civitai 抓模型名、底模、触发词和预览图，写入与 LoRA Manager 相同的 sidecar（`<模型>.metadata.json` + 同名预览图 + `<模型>.txt`）
+- Civitai API key 在面板右上角 ⚙ 里填写；留空则只读本地 sidecar，不联网
+- 触发词输出：只取启用中的行，按行顺序去重后以 `, ` 连接
+- 节点内拖动排序：松手位置就是落点，多选后一起拖
+- 多选批量：右键或「批量」按钮可替换 LoRA、复制、删除、组成新配方、移入配方、启用 / 停用、统一权重
+- 面板三列：左列「文件夹 + 配方」、中间 LoRA 缩略图库、右侧详情
+- 搜索框旁有视图与排序：平铺 / 瀑布流切换、排序方式（修改日期 / 文件名 / 文件大小 / 分辨率）、升序 / 降序；选择会记在浏览器本地
+- 右侧详情：选中 LoRA 时显示 Civitai 完整信息（模型名、底模、类型、触发词、模型介绍、下载 / 点赞数、备注、推荐权重、Civitai 链接）；没有 Civitai 信息时显示本地文件名、备注与推荐权重；选中配方时显示整组 LoRA 与权重
+- 详情里可直接「抓取信息」补 Civitai 数据，或点「打开 Civitai」跳转模型页
+- 配方（跨节点复用）：点选后左侧卡片提供「展开 / 移动到…」，展开可看内部 LoRA 并逐条 `×` 移除；「套用到节点」「替换节点列表」固定在右侧详情下方，按钮更大更醒目
+- Civitai 抓取：面板右上角 ⚙ 里可同时填写 API key 和代理地址（如 `http://127.0.0.1:7890`）；连不上 civitai.com 时会明确提示检查网络或代理
+- 配方文件夹：配方栏右上角 `＋` 新建文件夹（名称里用 `/` 即可嵌套），`×` 删除当前文件夹并把里面的配方退回上一级；点已选中的文件夹可取消选择，保存位置回到根目录
+- 配方可直接拖到文件夹上移动；拖到配方列表空白处移回根目录；「保存到：…」显示当前保存位置
+- 「加入当前节点」和「加入当前配方」是两个独立按钮；只有选中配方后，「加入当前配方」才可用
+- 「发送 LoRA 组合到面板」：画布上有多个 LoRA 面板时，会先让你选目标面板
+- 行内推荐权重角标（如 `0.8` / `0.5~1.5`）：点单值直接套用到滑条；「⋯」里可手改推荐值、编辑备注、逐项屏蔽触发词
+- 备注与推荐权重写入 sidecar（`notes`、`recommended_weight`、`recommended_weight_text`、`recommended_weight_source`），与 LoRA Manager、MA-Loader 共用同一份数据
+- 「补全信息」：只抓没有 sidecar 的条目，顺序执行，遇到 Civitai 限流自动暂停并报告剩余数量
+
+输出：
+
+| 输出 | 说明 |
+| --- | --- |
+| 模型 | 依次加载后的 MODEL |
+| CLIP | 依次加载后的 CLIP |
+| 触发词 | 启用行的触发词拼接串 |
+| LoRA组合 | LoRA 组合 JSON，可直接接「应用 LoRA 组合」 |
 
 ## 提示词解析支持
 
@@ -66,8 +108,18 @@ ComfyUI/custom_nodes/liyue-tools-comfy
 - 图库配置：`ComfyUI/user/prompt_vault/sources.json`
 - 缩略图缓存：`ComfyUI/user/prompt_vault/thumbs`
 - 拖入 / 导入暂存：`ComfyUI/input/prompt_vault`
+- LoRA 预设与设置：`ComfyUI/user/liyue_lora/presets.json`、`settings.json`
+- LoRA 缩略图缓存：`ComfyUI/user/liyue_lora/thumbs`
 
 ## 兼容性
 
 - ComfyUI 0.45+（前端 1.58+）
 - Windows / Linux / macOS
+
+## English
+
+ComfyUI prompt / LoRA utility nodes (category `漓月`).
+
+- **Gallery Extract** – read prompt, negative prompt and LoRA set from an image, with a built-in gallery panel.
+- **Apply LoRA Set** – load LoRAs from a `<lora:...>` string or JSON set.
+- **Liyue LoRA Panel** – an on-canvas LoRA stack with thumbnails, weight sliders and enable toggles; a two-column library panel over `models/loras` with multi-select and cross-workflow presets; import from gallery images or dropped workflow files; canvas-wide missing-LoRA scan with exact/normalized/fuzzy matching; Civitai metadata fetching (SHA256 first, filename fallback) written in the same sidecar format as ComfyUI LoRA Manager.

@@ -7,6 +7,7 @@ const MIN_NODE_WIDTH = 380;
 const UI_TEXT = {
   en: {
     promptPlaceholder: "Prompt… Type @ to mention an imported image",
+    promptToggle: "Prompt",
     images: "Images", resolution: "Resolution", image: "Image {n}", replaceImage: "Replace Image {n}",
     previewImage: "Click to preview", dropReplaceImage: "Drop a local image here to replace", enableImage: "Enable this image", deleteImage: "Delete image", addImage: "Add image",
     imageCount: "{count} / {max} images · Drop images here",
@@ -21,6 +22,7 @@ const UI_TEXT = {
   },
   zh: {
     promptPlaceholder: "提示词… 输入 @ 引用已导入图片",
+    promptToggle: "提示词",
     images: "图片", resolution: "分辨率", image: "图像 {n}", replaceImage: "替换图{n}",
     previewImage: "点击放大预览", dropReplaceImage: "拖入本地图片即可替换", enableImage: "启用此图像", deleteImage: "删除图像", addImage: "添加图片",
     imageCount: "{count} / {max} 张 · 可拖入图片",
@@ -48,7 +50,7 @@ app.registerExtension({
     const list = find("images");
     const controls = Object.fromEntries([
       "aspect_ratio", "edge_limit", "edge_resolution", "resolution_mode", "megapixels", "round_to_multiple",
-      "enable_images", "limit_image_max_edge", "image_max_edge", "enable_resolution",
+      "enable_prompt", "enable_images", "limit_image_max_edge", "image_max_edge", "enable_resolution",
       "use_image1_resolution", "image_snap_multiple", "custom_width", "custom_height",
     ].map((name) => [name, find(name)]));
     const toggleBindings = new Map();
@@ -230,6 +232,12 @@ app.registerExtension({
       prompt.options = { ...prompt.options, multiline: true };
       prompt.draw = () => {};
       prompt.hidden = true;
+    }
+    const enablePrompt = find("enable_prompt");
+    if (enablePrompt) {
+      enablePrompt.computeSize = () => [0, -4];
+      enablePrompt.draw = () => {};
+      enablePrompt.hidden = true;
     }
     const promptEditor = document.createElement("div");
     promptEditor.contentEditable = "true";
@@ -621,6 +629,7 @@ app.registerExtension({
       app.graph.setDirtyCanvas(true, true);
     }
 
+    toggleControl("enable_prompt", "promptToggle", promptEditor);
     toggleControl("enable_images", "images", imageSection);
     toggleControl("enable_resolution", "resolution", sizeSection);
     imageSection.append(strip, hint);
