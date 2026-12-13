@@ -14,9 +14,15 @@ H3 图片加载器：提示词、图片、分辨率三个开关，配合宽高�
 
 ![H3 图片加载器](docs/images/preview-h3-image-loader.png)
 
-漓月 LoRA 库：左侧文件夹与配方、中间缩略图库、右侧 Civitai 详情；右下角是「套用到节点 / 替换节点列表」。
+漓月 LoRA 库：左侧文件夹与配方、中间缩略图库、右侧详情；右下角是「套用到节点 / 替换节点列表」。
 
-![漓月 LoRA 库](docs/images/preview-lora-library.png)
+选中 LoRA 时，右侧显示 Civitai 的完整信息（模型名、底模、触发词、介绍、备注、推荐权重与模型页链接）：
+
+![漓月 LoRA 库 · LoRA 详情](docs/images/preview-lora-library-lora.png)
+
+选中配方时，右侧显示整组 LoRA 与权重，可逐条移除：
+
+![漓月 LoRA 库 · 配方详情](docs/images/preview-lora-library-recipe.png)
 
 漓月图库：文件夹树、瀑布流缩略图、提示词与 LoRA 详情，支持搜索、排序和多选删除。
 
