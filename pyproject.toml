@@ -1,6 +1,6 @@
 [project]
 name = "liyue-tools-comfy"
-version = "1.4.0"
+version = "1.4.1"
 description = "ComfyUI 提示词与 LoRA 工具：图库提取提示词 / LoRA 组合、按组合应用 LoRA，以及带模型库面板的 LoRA 加载节点"
 dependencies = []
 requires-python = ">=3.10"

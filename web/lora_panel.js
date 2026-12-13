@@ -84,6 +84,14 @@ const TEXT = {
     badName: "名字不能为空",
     noRows: "列表是空的，先加 LoRA",
     missing: "缺失",
+    find: "去找",
+    findTitle: "去 Civitai 找：{name}",
+    findLoading: "正在搜索 Civitai…",
+    findHint: "本地没有这个文件。下面是 Civitai 的搜索结果，相似度仅供参考，请自己确认是不是同一个模型，再点右侧链接下载。",
+    findExact: "找到高度匹配的结果，仍请确认后再下载",
+    findEmpty: "Civitai 上没有搜到结果。可以自己搜索：{query}",
+    findFail: "搜索失败：{msg}",
+    searchSite: "在 Civitai 搜索这个文件名",
     fixAll: "已修复 {n} 个引用",
     fixed: "已替换为 {name}",
     filterFolder: "全部文件夹",
@@ -206,6 +214,14 @@ const TEXT = {
     badName: "Name cannot be empty",
     noRows: "The list is empty, add LoRAs first",
     missing: "missing",
+    find: "Find",
+    findTitle: "Find on Civitai: {name}",
+    findLoading: "Searching Civitai…",
+    findHint: "This file is missing locally. Results below are Civitai matches; similarity is only a hint. Verify before downloading from the link.",
+    findExact: "A close match was found — still verify before downloading",
+    findEmpty: "Nothing found on Civitai. You can search manually: {query}",
+    findFail: "Search failed: {msg}",
+    searchSite: "Search Civitai for this filename",
     fixAll: "{n} reference(s) fixed",
     fixed: "Replaced with {name}",
     filterFolder: "All folders",
@@ -577,6 +593,29 @@ const STYLE = `
 .ll-popup-row { display: flex; gap: 8px; align-items: center; }
 .ll-popup-row .ll-label { margin: 0; }
 .ll-badge-ignored { font-size: 9px; padding: 0 4px; border-radius: 3px; background: #a33a3a55; color: #ffc9c9; }
+.ll-row.is-missing { background: #ff9b5b12; }
+.ll-row.is-missing .ll-row-name { color: #ffb27a; }
+.ll-row-find {
+  flex: 0 0 auto; padding: 0 6px; height: 20px; border-radius: 4px; cursor: pointer;
+  font-size: 10px; background: #ff9b5b2a; color: #ffcfae; border: 1px solid #ff9b5b66;
+}
+.ll-row-find:hover { background: #ff9b5b; color: #241505; }
+.ll-find { display: flex; flex-direction: column; gap: 8px; max-height: 56vh; overflow-y: auto; }
+.ll-find-hint, .ll-find-exact, .ll-find-empty, .ll-find-loading { font-size: 11px; opacity: .7; line-height: 1.5; }
+.ll-find-exact { color: #8fe08f; opacity: 1; }
+.ll-find-list { display: flex; flex-direction: column; gap: 6px; }
+.ll-find-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 7px;
+  background: #ffffff08; border: 1px solid transparent;
+}
+.ll-find-row.is-exact { border-color: #4f9d4f66; background: #4f9d4f14; }
+.ll-find-thumb { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; background: #171717; flex: 0 0 44px; }
+.ll-find-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ll-find-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ll-find-sub, .ll-find-file { font-size: 10px; opacity: .6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ll-find-score { flex: 0 0 auto; font-size: 11px; color: #cfe0ff; font-variant-numeric: tabular-nums; }
+.ll-find-open { flex: 0 0 auto; text-decoration: none; }
+.ll-find-search { font-size: 11px; color: #8ab4ff; text-decoration: underline; align-self: flex-start; }
 `;
 
 function installStyle() {
@@ -1087,6 +1126,96 @@ function openRowMenu(node, event, indices) {
   }, 0);
 }
 
+function ensureRowExistence(node) {
+  if (!node.__llExists) node.__llExists = new Map();
+  if (!node.__llChecking) node.__llChecking = new Set();
+  const pending = [];
+  for (const row of readRows(node)) {
+    if (!row.name || node.__llExists.has(row.name) || node.__llChecking.has(row.name)) continue;
+    node.__llChecking.add(row.name);
+    pending.push(row.name);
+  }
+  if (!pending.length) return;
+  getJson(`/liyue_lora/exists?names=${encodeURIComponent(JSON.stringify(pending.slice(0, 200)))}`)
+    .then(data => {
+      for (const item of data.items || []) node.__llExists.set(item.name, !!item.exists);
+      for (const name of pending) if (!node.__llExists.has(name)) node.__llExists.set(name, true);
+    })
+    .catch(() => {
+      for (const name of pending) node.__llExists.set(name, true);
+    })
+    .finally(() => {
+      for (const name of pending) node.__llChecking.delete(name);
+      node.__llRender?.();
+    });
+}
+
+async function openCivitaiFind(rawName) {
+  const text = strings();
+  const display = String(rawName).split("/").pop() || rawName;
+  const body = el("div", "ll-find");
+  body.append(el("div", "ll-find-loading", text.findLoading));
+  const modal = openModal({
+    title: fmt(text.findTitle, { name: display }),
+    body,
+    confirmText: text.close,
+    onConfirm: async () => {},
+  });
+  modal.dialog.querySelector(".ll-primary").textContent = text.close;
+
+  let data;
+  try {
+    data = await getJson(`/liyue_lora/civitai_search?q=${encodeURIComponent(rawName)}`);
+  } catch (error) {
+    body.replaceChildren(el("div", "ll-find-empty", fmt(text.findFail, { msg: error?.message || error })));
+    return;
+  }
+
+  body.replaceChildren();
+  if (data.exact) body.append(el("div", "ll-find-exact", text.findExact));
+  body.append(el("div", "ll-find-hint", text.findHint));
+
+  const results = Array.isArray(data.results) ? data.results : [];
+  if (!results.length) {
+    body.append(el("div", "ll-find-empty", fmt(text.findEmpty, { query: data.query || display })));
+  } else {
+    const list = el("div", "ll-find-list");
+    for (const item of results) {
+      const row = el("div", `ll-find-row${item.score >= 0.9 ? " is-exact" : ""}`);
+      if (item.thumb) {
+        const img = el("img", "ll-find-thumb");
+        img.loading = "lazy";
+        img.src = item.thumb;
+        img.onerror = () => img.remove();
+        row.append(img);
+      }
+      const info = el("div", "ll-find-info");
+      info.append(el("div", "ll-find-name", item.name || "—"));
+      const meta = [
+        item.creator,
+        item.base_model,
+        item.downloads ? `${Number(item.downloads).toLocaleString()} ↓` : "",
+      ].filter(Boolean).join(" · ");
+      if (meta) info.append(el("div", "ll-find-sub", meta));
+      if (item.file) info.append(el("div", "ll-find-file", item.file));
+      row.append(info, el("div", "ll-find-score", `${Math.round((item.score || 0) * 100)}%`));
+      const link = el("a", "ll-btn ll-find-open", text.openCivitai);
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      row.append(link);
+      list.append(row);
+    }
+    body.append(list);
+  }
+
+  const search = el("a", "ll-find-search", text.searchSite);
+  search.href = data.search_url || `https://civitai.com/search/models?query=${encodeURIComponent(display)}`;
+  search.target = "_blank";
+  search.rel = "noopener noreferrer";
+  body.append(search);
+}
+
 function openRowDetails(node, index) {
   const rows = readRows(node);
   const row = rows[index];
@@ -1242,6 +1371,8 @@ function installNode(node) {
 
   function makeRow(row, index) {
     const line = el("div", "ll-row");
+    const missing = node.__llExists?.get(row.name) === false;
+    if (missing) line.classList.add("is-missing");
     if (row.enabled === false) line.classList.add("is-off");
     if (node.__llSelected.has(index)) line.classList.add("is-selected");
     line.draggable = true;
@@ -1320,6 +1451,18 @@ function installNode(node) {
         writeRows(node, rowsNow);
       });
       line.append(badge);
+    }
+
+    if (missing) {
+      const find = el("button", "ll-row-find", strings().find);
+      find.type = "button";
+      find.title = strings().find;
+      find.addEventListener("pointerdown", event => event.stopPropagation());
+      find.addEventListener("click", event => {
+        event.stopPropagation();
+        void openCivitaiFind(row.name);
+      });
+      line.append(find);
     }
 
     const slider = el("input", "ll-row-weight");
@@ -1433,6 +1576,7 @@ function installNode(node) {
   }
 
   function render() {
+    void ensureRowExistence(node);
     const rows = readRows(node);
     const previousScroll = container.scrollTop;
     container.replaceChildren();
@@ -2798,6 +2942,12 @@ async function scanCanvas() {
       row.append(el("div", "ll-scan-name", result.name));
       const best = result.match.best || result.match.candidates?.[0] || null;
       row.append(el("div", "ll-scan-cand", best ? best.name : "—"));
+      const findBtn = el("button", "ll-tool-btn", text.find);
+      findBtn.type = "button";
+      findBtn.addEventListener("click", () => {
+        void openCivitaiFind(result.name);
+      });
+      row.append(findBtn);
       const button = el("button", "ll-btn", text.replace);
       button.type = "button";
       button.disabled = !best;

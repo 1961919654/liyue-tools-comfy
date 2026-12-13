@@ -118,20 +118,6 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
     if candidates:
         return max(candidates, key=len)
 
-    # 兜底：任意字符串输入中最长的提示词（跳过 LoRA / 模板 / JSON 结构）
-    loose = []
-    for key, candidate in inputs.items():
-        lowered_key = str(key).lower()
-        if "lora" in lowered_key or "temp" in lowered_key:
-            continue
-        if not isinstance(candidate, str) or not _looks_like_prompt(candidate):
-            continue
-        if candidate.lstrip().startswith(("[", "{")):
-            continue
-        loose.append(candidate)
-    if loose:
-        return max(loose, key=len)
-
     # 兜底：汇总所有可解析的连线分支，取最长文本（触发词不会盖过正文）
     results = []
     for key, candidate in inputs.items():
@@ -144,6 +130,22 @@ def _resolve_text(value, prompt: dict, depth: int = 0) -> str:
                 results.append(text)
     if results:
         return max(results, key=len)
+
+    # 最后兜底：任意字符串输入中最长的提示词（跳过 LoRA / 模板 / 风格名 / JSON 结构）
+    loose = []
+    for key, candidate in inputs.items():
+        lowered_key = str(key).lower()
+        if "lora" in lowered_key or "temp" in lowered_key:
+            continue
+        if lowered_key in ("styles", "style", "style_name", "name"):
+            continue
+        if not isinstance(candidate, str) or not _looks_like_prompt(candidate):
+            continue
+        if candidate.lstrip().startswith(("[", "{")):
+            continue
+        loose.append(candidate)
+    if loose:
+        return max(loose, key=len)
     return ""
 
 

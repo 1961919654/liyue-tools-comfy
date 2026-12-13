@@ -649,6 +649,55 @@ def _match_sync(raw: str) -> dict:
     }
 
 
+def _civitai_query(raw: str) -> str:
+    stem = Path(str(raw or "").replace("\\", "/")).stem
+    text = re.sub(r"[-_+.]+", " ", stem)
+    return re.sub(r"\s+", " ", text).strip() or str(raw or "").strip()
+
+
+def _civitai_candidates(query: str, models: list) -> tuple[list[dict], bool]:
+    """按文件名与 Civitai 模型名/文件名的相似度排序，只给线索，不自动认定。"""
+    key = _match_key(query)
+    results = []
+    for model in models if isinstance(models, list) else []:
+        versions = model.get("modelVersions") or []
+        version = versions[0] if versions else {}
+        names = [str(model.get("name") or "")]
+        for item in versions:
+            for file in item.get("files") or []:
+                if file.get("name"):
+                    names.append(str(file.get("name")))
+        best, matched = 0.0, ""
+        for candidate in names:
+            score = difflib.SequenceMatcher(None, key, _match_key(candidate)).ratio()
+            if score > best:
+                best, matched = score, candidate
+        thumb = ""
+        for image in version.get("images") or []:
+            if image.get("url") and image.get("type") != "video":
+                thumb = str(image.get("url"))
+                break
+        model_id, version_id = model.get("id"), version.get("id")
+        url = f"https://civitai.com/models/{model_id}" if model_id else "https://civitai.com"
+        if version_id:
+            url += f"?modelVersionId={version_id}"
+        stats = model.get("stats") or {}
+        creator = model.get("creator") or {}
+        results.append({
+            "id": model_id,
+            "name": str(model.get("name") or ""),
+            "creator": str(creator.get("username") or ""),
+            "base_model": str(version.get("baseModel") or ""),
+            "downloads": int(stats.get("downloadCount") or 0),
+            "file": matched,
+            "thumb": thumb,
+            "url": url,
+            "score": round(float(best), 3),
+        })
+    results.sort(key=lambda item: -item["score"])
+    return results[:10], bool(results and results[0]["score"] >= 0.9)
+
+
 # ---------------------------------------------------------------------------
 # 预设
 # ---------------------------------------------------------------------------
@@ -943,6 +992,48 @@ def register_routes():
         except Exception as exc:
             return web.json_response({"error": str(exc)}, status=500)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+    @routes.get("/liyue_lora/exists")
+    async def exists_get(request):
+        try:
+            names = json.loads(request.query.get("names") or "[]")
+        except json.JSONDecodeError:
+            return web.json_response({"error": "格式无效"}, status=400)
+        if not isinstance(names, list):
+            return web.json_response({"error": "格式无效"}, status=400)
+        cleaned = [str(name) for name in names[:300] if str(name or "").strip()]
+        items = await asyncio.to_thread(
+            lambda: [{"name": name, "exists": bool(_resolve_lora_path(name))} for name in cleaned]
+        )
+        return web.json_response({"items": items}, headers={"Cache-Control": "no-store"})
+
+    @routes.get("/liyue_lora/civitai_search")
+    async def civitai_search(request):
+        import aiohttp
+
+        query = _civitai_query(request.query.get("q") or "")
+        if not query:
+            return web.json_response({"error": "没有查询词"}, status=400)
+        url = (
+            "https://civitai.com/api/v1/models"
+            f"?query={quote(query, safe='')}&types=LORA&limit=12"
+        )
+        try:
+            async with aiohttp.ClientSession() as session:
+                data = await _civitai_get(
+                    session, url, str(_settings().get("civitai_api_key") or ""), _proxy_url()
+                )
+        except PermissionError as exc:
+            return web.json_response({"error": str(exc)}, status=403)
+        except Exception as exc:
+            return web.json_response({"error": f"搜索失败：{exc}"}, status=502)
+        results, exact = _civitai_candidates(query, (data or {}).get("items") or [])
+        return web.json_response({
+            "query": query,
+            "results": results,
+            "exact": exact,
+            "search_url": f"https://civitai.com/search/models?query={quote(query, safe='')}",
+        }, headers={"Cache-Control": "no-store"})
 
     @routes.post("/liyue_lora/meta_save")
     async def meta_save(request):
