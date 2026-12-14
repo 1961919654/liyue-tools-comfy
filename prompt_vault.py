@@ -897,7 +897,16 @@ def _resolve_image_path(image_path) -> Path:
         raise ValueError("请先在节点下方的图库面板选择图片，或填写图片绝对路径")
     path = Path(text).expanduser()
     if not path.is_absolute():
-        path = Path(folder_paths.get_output_directory()) / path
+        # 相对路径优先按 output 解析（与旧行为一致），找不到再按 input 解析，
+        # 这样「遮罩编辑器」保存到 input/clipspace 下的文件可以直接引用。
+        output_candidate = Path(folder_paths.get_output_directory()) / path
+        input_candidate = Path(folder_paths.get_input_directory()) / path
+        if output_candidate.is_file():
+            path = output_candidate
+        elif input_candidate.is_file():
+            path = input_candidate
+        else:
+            path = output_candidate
     if not path.is_file():
         raise ValueError(f"找不到图片：{path}")
     return path
@@ -1059,6 +1068,10 @@ class PromptVaultLoad:
                 "image_path": ("STRING", {"default": "",
                                           "tooltip": "由节点下方的图库面板自动填写，也可直接填图片绝对路径。"}),
             },
+            "optional": {
+                "mask_path": ("STRING", {"default": "",
+                                         "tooltip": "由右键「遮罩编辑器」自动填写；为空时使用图片自带 alpha 通道作为遮罩。"}),
+            },
         }
 
     RETURN_TYPES = ("IMAGE", "MASK", "STRING", "STRING", "INT", "INT", "STRING", "STRING")
@@ -1068,20 +1081,34 @@ class PromptVaultLoad:
     DESCRIPTION = "从图库面板选择图片，输出图片和它保存的提示词。"
 
     @classmethod
-    def IS_CHANGED(cls, image_path=""):
+    def IS_CHANGED(cls, image_path="", mask_path=""):
         try:
             path = _resolve_image_path(image_path)
             stat = path.stat()
             txt = path.with_suffix(".txt")
             txt_stamp = txt.stat().st_mtime_ns if txt.is_file() else 0
-            return f"{path}|{stat.st_mtime_ns}|{stat.st_size}|{txt_stamp}"
+            mask_stamp = 0
+            if str(mask_path or "").strip():
+                try:
+                    mask_stamp = _resolve_image_path(mask_path).stat().st_mtime_ns
+                except Exception:
+                    mask_stamp = 0
+            return f"{path}|{stat.st_mtime_ns}|{stat.st_size}|{txt_stamp}|{mask_stamp}"
         except Exception:
             return float("nan")
 
-    def load(self, image_path=""):
+    def load(self, image_path="", mask_path=""):
         path = _resolve_image_path(image_path)
         image = _load_image_tensor(path)
         info = read_prompt(path)
+        mask_source = str(mask_path or "").strip()
+        mask = _load_mask_tensor(path)
+        if mask_source:
+            # 遮罩编辑器保存的临时文件被清理时，退回图片自带 alpha，不让整条工作流报错
+            try:
+                mask = _load_mask_tensor(_resolve_image_path(mask_source))
+            except Exception:
+                pass
 
         meta = {
             "schema": SCHEMA,

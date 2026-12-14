@@ -507,6 +507,59 @@ async function showImageMetadata(path) {
 // ---------------------------------------------------------------------------
 // 节点外观：按钮 + 已选图片预览
 // ---------------------------------------------------------------------------
+// 拦截控件赋值：ComfyUI 插件保存遮罩时直接写 widget.value，不触发 callback，
+// 这里用实例属性代理补一个「赋值回调」。
+function installImageValueWatch(widget, onChange) {
+  let internal = widget.value;
+  let chainDescriptor = null;
+  let target = Object.getPrototypeOf(widget);
+  while (target && target !== Object.prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, "value");
+    if (descriptor) {
+      chainDescriptor = descriptor;
+      break;
+    }
+    target = Object.getPrototypeOf(target);
+  }
+  if (!chainDescriptor) {
+    chainDescriptor = Object.getOwnPropertyDescriptor(widget, "value");
+  }
+  const read = chainDescriptor?.get
+    ? () => chainDescriptor.get.call(widget)
+    : () => internal;
+  const write = chainDescriptor?.set
+    ? (value) => chainDescriptor.set.call(widget, value)
+    : (value) => { internal = value; };
+  try {
+    Object.defineProperty(widget, "value", {
+      configurable: true,
+      enumerable: true,
+      get: read,
+      set(value) {
+        write(value);
+        try {
+          onChange(value);
+        } catch (error) {
+          console.error("[liyue-prompt-comfy] 遮罩结果回传失败", error);
+        }
+      },
+    });
+  } catch (error) {
+    // 无法代理时退回轮询，保证遮罩结果仍能同步到 mask_path
+    let last = String(widget.value ?? "");
+    setInterval(() => {
+      const current = String(widget.value ?? "");
+      if (current === last) return;
+      last = current;
+      try {
+        onChange(current);
+      } catch (inner) {
+        /* 忽略 */
+      }
+    }, 400);
+  }
+}
+
 function installNode(node) {
   installStyle();
   const pathWidget = node.widgets?.find(widget => widget.name === "image_path");
@@ -516,6 +569,15 @@ function installNode(node) {
   pathWidget.draw = () => {};
   if (pathWidget.inputEl) pathWidget.inputEl.style.display = "none";
   if (pathWidget.element) pathWidget.element.style.display = "none";
+
+  // 遮罩编辑器保存后的文件路径（input/clipspace 下的 painted 图片）
+  const maskPathWidget = node.widgets?.find(widget => widget.name === "mask_path");
+  if (maskPathWidget) {
+    maskPathWidget.computeSize = () => [0, -4];
+    maskPathWidget.draw = () => {};
+    if (maskPathWidget.inputEl) maskPathWidget.inputEl.style.display = "none";
+    if (maskPathWidget.element) maskPathWidget.element.style.display = "none";
+  }
 
   // 兼容节点（类名含 LoadImage）额外维护一个 image 控件，供 BLUEBOX 等插件读取
   const classKey = String(node.comfyClass || node.type || "").toLowerCase();
@@ -530,6 +592,22 @@ function installNode(node) {
     imageWidget.draw = () => {};
     if (imageWidget.inputEl) imageWidget.inputEl.style.display = "none";
     if (imageWidget.element) imageWidget.element.style.display = "none";
+    // 遮罩编辑器保存时是直接给 image 控件赋值（不触发 callback），
+    // 所以这里用属性代理接住赋值，把 painted 结果转存到 mask_path。
+    installImageValueWatch(imageWidget, (value) => {
+      const text = String(value ?? "").replace(/\s*\[(?:input|output|temp)\]\s*$/i, "").trim();
+      if (!text || !/(painted-masked|painted-output|clipspace-mask)/i.test(text)) return;
+      if (!maskPathWidget) return;
+      if (String(maskPathWidget.value || "") === text) return;
+      maskPathWidget.value = text;
+      try {
+        maskPathWidget.callback?.(text);
+      } catch (error) {
+        /* 忽略 widget 回调异常 */
+      }
+      node.setDirtyCanvas?.(true, false);
+      app.graph?.setDirtyCanvas?.(true, true);
+    });
   }
 
   async function stageForView(path) {
@@ -562,6 +640,18 @@ function installNode(node) {
 
   const button = node.addWidget("button", "打开图库面板", null, () => openPanel(node, pathWidget), { serialize: false });
   button.serialize = false;
+
+  // 换图时清掉上一张图画的遮罩，避免遮罩与图片尺寸/内容对不上
+  node.__pvClearMask = () => {
+    if (!maskPathWidget?.value) return;
+    maskPathWidget.value = "";
+    try {
+      maskPathWidget.callback?.("");
+    } catch (error) {
+      /* 忽略 widget 回调异常 */
+    }
+    node.setDirtyCanvas?.(true, false);
+  };
 
   let hasImage = false;
   // 只用一张官方样式预览图：登记到 node.imgs，由前端原生渲染并接管右键菜单
@@ -602,6 +692,7 @@ function installNode(node) {
 
   node.__pvPathWidget = pathWidget;
   node.__pvUpdatePreview = updatePreview;
+  node.__pvStageForView = stageForView;
   updatePreview(pathWidget.value);
 
   async function loadDroppedFile(file) {
@@ -635,6 +726,7 @@ function installNode(node) {
       } catch (error) {
         /* 忽略 widget 回调异常 */
       }
+      node.__pvClearMask?.();
       node.__pvUpdatePreview?.(info.path);
       node.setDirtyCanvas(true, true);
     } catch (error) {
@@ -1402,6 +1494,7 @@ function ensurePanel() {
     } catch (error) {
       /* 回调异常不影响选择 */
     }
+    node.__pvClearMask?.();
     node.__pvUpdatePreview?.(panel.selectedPath);
     node.setDirtyCanvas(true, true);
     closePanel();
@@ -1678,6 +1771,41 @@ function refreshPreview(panel) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Goohaitools 遮罩编辑器：只在节点类型名精确等于 LoadImage / LoadImageOutput
+// 时才注入菜单，本节点类型名不同，这里借用它的菜单项并接管点击前的准备。
+// ---------------------------------------------------------------------------
+function borrowGuhaiMaskEntry(node, canvas) {
+  const types = typeof window !== "undefined" ? window.LiteGraph?.registered_node_types : null;
+  const loadImageType = types ? (types.LoadImage || types["LoadImage"]) : null;
+  const hook = loadImageType?.prototype?.getExtraMenuOptions;
+  if (typeof hook !== "function") return null;
+  const bucket = [];
+  try {
+    hook.call(node, canvas, bucket);
+  } catch (error) {
+    return null;
+  }
+  return bucket.find(item => String(item?.className || "").includes("guhai-mask-menu-entry")) || null;
+}
+
+async function prepareMaskEditorSource(node) {
+  const imageWidget = node.widgets?.find(widget => widget.name === "image");
+  if (!imageWidget) return;
+  const maskPathWidget = node.widgets?.find(widget => widget.name === "mask_path");
+  const maskValue = String(maskPathWidget?.value || "").trim();
+  if (maskValue) {
+    // 再次打开时以已保存的遮罩结果为基础，编辑器才能续画
+    imageWidget.value = maskValue;
+    return;
+  }
+  if (imageWidget.value) return;
+  const path = String(node.__pvPathWidget?.value || "").trim();
+  if (path && typeof node.__pvStageForView === "function") {
+    await node.__pvStageForView(path);
+  }
+}
+
 app.registerExtension({
   name: "liyue.tools.comfy",
   async beforeRegisterNodeDef(nodeType, nodeData) {
@@ -1700,6 +1828,26 @@ app.registerExtension({
         this.setDirtyCanvas(true, true);
         this.__pvUpdatePreview?.(this.__pvPathWidget?.value);
       }, 60);
+    };
+    const extraMenu = nodeType.prototype.getExtraMenuOptions;
+    nodeType.prototype.getExtraMenuOptions = function (canvas, options) {
+      const result = extraMenu?.apply(this, arguments);
+      try {
+        const entry = borrowGuhaiMaskEntry(this, canvas);
+        if (entry && Array.isArray(options)) {
+          const owner = this;
+          const place = Math.min(2, options.length);
+          const callback = entry.callback;
+          entry.callback = async () => {
+            await prepareMaskEditorSource(owner);
+            callback?.call(owner);
+          };
+          options.splice(place, 0, entry);
+        }
+      } catch (error) {
+        console.error("[liyue-prompt-comfy] 遮罩编辑器菜单注入失败", error);
+      }
+      return result;
     };
   },
 });

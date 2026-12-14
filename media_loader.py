@@ -187,11 +187,13 @@ class MediaLoader:
             },
         }
 
-    RETURN_TYPES = ("INT", "INT", "STRING") + ("IMAGE",) * 10
-    RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 11))
+    # 图像在前、遮罩在后，返回长度随实际启用项变化：
+    # 这样图像端口索引保持 3 起不变（旧工作流不用重连），遮罩端口只在末尾追加。
+    RETURN_TYPES = ("INT", "INT", "STRING") + ("*",) * 20
+    RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 11)) + tuple(f"遮罩 {i}" for i in range(1, 11))
     FUNCTION = "build"
     CATEGORY = "漓月"
-    DESCRIPTION = "H3图片加载器：从本机导入最多十张图片，输出宽高、提示词与图像，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
+    DESCRIPTION = "H3图片加载器：从本机导入最多十张图片，输出宽高、提示词、图像与可选遮罩，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
 
     def build(self, prompt, aspect_ratio, edge_limit, edge_resolution,
               resolution_mode="边长像素", megapixels=1.0, round_to_multiple=32,
@@ -211,26 +213,32 @@ class MediaLoader:
             image_items = [{"name": name, "enabled": True} for name in images.splitlines() if name.strip()]
         image_items = image_items[:10]
         loaded = []
+        masks = []
         first_image = None
         for index, item in enumerate(image_items):
             enabled = bool(item.get("enabled", True))
+            wants_mask = bool(item.get("mask", False))
             needs_for_resolution = enable_resolution and use_image1_resolution and index == 0
             tensor = None
-            if (enable_images and enabled) or needs_for_resolution:
-                tensor, _mask = nodes.LoadImage().load_image(item["name"])
+            mask = None
+            if (enable_images and enabled) or needs_for_resolution or (enable_images and wants_mask):
+                tensor, mask = nodes.LoadImage().load_image(item["name"])
                 if limit_image_max_edge and enable_images:
-                    tensor = self._limit_long_edge(tensor, int(image_max_edge))
+                    tensor, mask = self._limit_long_edge(tensor, int(image_max_edge), mask)
                 if enable_images and image_snap_multiple != "OFF":
                     snap = int(image_snap_multiple)
                     if snap not in (8, 16, 32, 64):
                         raise ValueError("图像对齐倍数必须是 OFF、8、16、32 或 64。")
-                    tensor, _mask, _, _ = _ImageMaskResize().resize_image_mask(
+                    tensor, mask, _, _ = _ImageMaskResize().resize_image_mask(
                         tensor, fit="smart_fill", method="lanczos", round_to_multiple=snap,
+                        mask=mask,
                     )
             if index == 0:
                 first_image = tensor
             if enable_images:
                 loaded.append(tensor if enabled else None)
+                if wants_mask:
+                    masks.append(mask)
 
         if enable_resolution and use_image1_resolution:
             if first_image is None:
@@ -261,17 +269,18 @@ class MediaLoader:
                 width = max(multiple, int(math.floor(width / multiple + 0.5)) * multiple)
                 height = max(multiple, int(math.floor(height / multiple + 0.5)) * multiple)
         prompt = re.sub(r"@图(?:像)?\s*(\d+)", r"<Picture \1>", prompt)
-        # 输出端口位置固定，未启用的图像输出为 None。
-        return (width, height, prompt, *(loaded + [None] * (10 - len(loaded))))
+        # 端口位置按图片序号固定，停用的图像输出为 None，连线保持不变；
+        # 遮罩按图片顺序追加在图像之后，只输出勾选了遮罩的图片。
+        return (width, height, prompt, *loaded, *masks)
 
     @staticmethod
-    def _limit_long_edge(image, max_edge):
+    def _limit_long_edge(image, max_edge, mask=None):
         if max_edge < 1:
             raise ValueError("图像最大边必须大于 0")
         height, width = image.shape[1:3]
         long_edge = max(width, height)
         if long_edge <= max_edge:
-            return image
+            return image, mask
         scale = max_edge / long_edge
         target_width = max(1, int(round(width * scale)))
         target_height = max(1, int(round(height * scale)))
@@ -279,7 +288,11 @@ class MediaLoader:
             image.movedim(-1, 1), size=(target_height, target_width),
             mode="bicubic", align_corners=False, antialias=True,
         ).movedim(1, -1)
-        return resized.clamp(0, 1)
+        if mask is not None:
+            mask = F.interpolate(
+                mask.unsqueeze(1).float(), size=(target_height, target_width), mode="nearest",
+            ).squeeze(1)
+        return resized.clamp(0, 1), mask
 
 
 NODE_CLASS_MAPPINGS = {

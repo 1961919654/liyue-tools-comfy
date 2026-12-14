@@ -1,4 +1,4 @@
-import { app } from "../../../scripts/app.js";
+import { app, ComfyApp } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
 const NODE = "LiyueMediaLoader";
@@ -9,8 +9,8 @@ const UI_TEXT = {
     promptPlaceholder: "Prompt… Type @ to mention an imported image",
     promptToggle: "Prompt",
     images: "Images", resolution: "Resolution", image: "Image {n}", replaceImage: "Replace Image {n}",
-    previewImage: "Click to preview", dropReplaceImage: "Drop a local image here to replace", enableImage: "Enable this image", deleteImage: "Delete image", addImage: "Add image",
-    imageCount: "{count} / {max} images · Drop images here",
+    previewImage: "Click to preview", dropReplaceImage: "Drop a local image here to replace", enableImage: "Enable this image", disableImage: "Click to stop outputting this image", deleteImage: "Delete image", addImage: "Add image",
+    imageCount: "{count} / {max} images · Drop images here", enabledCount: " · {on} enabled",
     limitImageMaxEdge: "Limit image max edge", imageSnapMultiple: "Align all images to multiple of",
     imageMaxEdge: "Max edge (px)", useImage1Resolution: "Use Image 1 resolution",
     aspectRatio: "Aspect ratio", ratioValue: "Ratio", alignMultiple: "Align to multiple", edgeRule: "Edge rule",
@@ -19,13 +19,15 @@ const UI_TEXT = {
     customWidth: "Width (px)", customHeight: "Height (px)", edgeMin: "Shortest edge", edgeMax: "Longest edge",
     waitingImage1: "Waiting for image 1", result: "Result {mp} MP · {size}",
     edgeUploadError: "Image upload failed: {name}", imageLabel: "Image {n}",
+    maskToggle: "Mask", maskOn: "Output this image's mask", maskOff: "Stop outputting this image's mask",
+    openImage: "Open Image", openMaskEditor: "Open in Mask Editor", copyImage: "Copy Image", saveImage: "Save Image",
   },
   zh: {
     promptPlaceholder: "提示词… 输入 @ 引用已导入图片",
     promptToggle: "提示词",
     images: "图片", resolution: "分辨率", image: "图像 {n}", replaceImage: "替换图{n}",
-    previewImage: "点击放大预览", dropReplaceImage: "拖入本地图片即可替换", enableImage: "启用此图像", deleteImage: "删除图像", addImage: "添加图片",
-    imageCount: "{count} / {max} 张 · 可拖入图片",
+    previewImage: "点击放大预览", dropReplaceImage: "拖入本地图片即可替换", enableImage: "启用此图像", disableImage: "点击停用此图像（不输出）", deleteImage: "删除图像", addImage: "添加图片",
+    imageCount: "{count} / {max} 张 · 可拖入图片", enabledCount: " · 已启用 {on} 张",
     limitImageMaxEdge: "限制图像最大边", imageSnapMultiple: "所有图像对齐倍数",
     imageMaxEdge: "最大边像素", useImage1Resolution: "使用图像 1 分辨率",
     aspectRatio: "宽高比", ratioValue: "比例", alignMultiple: "对齐倍数", edgeRule: "边长规则",
@@ -34,12 +36,66 @@ const UI_TEXT = {
     customWidth: "宽度（像素）", customHeight: "高度（像素）", edgeMin: "最小边", edgeMax: "最大边",
     waitingImage1: "等待图像 1", result: "结果 {mp} MP · {size}",
     edgeUploadError: "图片上传失败：{name}", imageLabel: "图像 {n}",
+    maskToggle: "遮罩", maskOn: "点击输出此图像的遮罩", maskOff: "点击关闭此图像的遮罩输出",
+    openImage: "打开图像", openMaskEditor: "在蒙版编辑器中打开", copyImage: "复制图像", saveImage: "保存图像",
   },
 };
 
 function getUiLanguage(override) {
   const locale = override || app.extensionManager?.setting?.get?.("Comfy.Locale") || navigator.language;
   return String(locale).toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+// 第三方插件保存遮罩时是直接给控件赋值（不触发 callback），
+// 这里用实例属性代理补一个「赋值回调」。
+function installWidgetValueWatch(widget, onChange) {
+  let internal = widget.value;
+  let chainDescriptor = null;
+  let target = Object.getPrototypeOf(widget);
+  while (target && target !== Object.prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, "value");
+    if (descriptor) {
+      chainDescriptor = descriptor;
+      break;
+    }
+    target = Object.getPrototypeOf(target);
+  }
+  if (!chainDescriptor) {
+    chainDescriptor = Object.getOwnPropertyDescriptor(widget, "value");
+  }
+  const read = chainDescriptor?.get
+    ? () => chainDescriptor.get.call(widget)
+    : () => internal;
+  const write = chainDescriptor?.set
+    ? (value) => chainDescriptor.set.call(widget, value)
+    : (value) => { internal = value; };
+  try {
+    Object.defineProperty(widget, "value", {
+      configurable: true,
+      enumerable: true,
+      get: read,
+      set(value) {
+        write(value);
+        try {
+          onChange(value);
+        } catch (error) {
+          console.error("[LiyueMediaLoader] 控件赋值处理失败", error);
+        }
+      },
+    });
+  } catch (error) {
+    let last = String(widget.value ?? "");
+    setInterval(() => {
+      const current = String(widget.value ?? "");
+      if (current === last) return;
+      last = current;
+      try {
+        onChange(current);
+      } catch (inner) {
+        /* 忽略 */
+      }
+    }, 400);
+  }
 }
 
 app.registerExtension({
@@ -133,6 +189,52 @@ app.registerExtension({
     const picker = document.createElement("input");
     picker.type = "file"; picker.accept = "image/*"; picker.multiple = true; picker.style.display = "none";
     let replaceIndex = null;
+    let suppressPreviewUntil = 0;
+    let pointerDrag = null;
+    let pointerTarget = -1;
+    function tileIndexAt(x, y) {
+      const element = document.elementFromPoint(x, y);
+      const tile = element?.closest?.("[data-liyue-image-index]");
+      if (!tile || !strip.contains(tile)) return -1;
+      return Number(tile.dataset.liyueImageIndex);
+    }
+    function onPointerMove(event) {
+      if (!pointerDrag) return;
+      const moved = Math.hypot(event.clientX - pointerDrag.startX, event.clientY - pointerDrag.startY);
+      if (!pointerDrag.active) {
+        if (moved < 6) return;
+        pointerDrag.active = true;
+        suppressPreviewUntil = Date.now() + 60000;
+        for (const element of strip.querySelectorAll("[data-liyue-image-index]")) element.style.opacity = "0.55";
+      }
+      event.preventDefault();
+      pointerTarget = tileIndexAt(event.clientX, event.clientY);
+      for (const element of strip.querySelectorAll("[data-liyue-image-index]")) {
+        const hit = Number(element.dataset.liyueImageIndex) === pointerTarget && pointerTarget !== pointerDrag.index;
+        element.style.outline = hit ? "2px solid #08b88a" : "";
+        element.style.outlineOffset = hit ? "2px" : "";
+      }
+    }
+    function onPointerUp() {
+      document.removeEventListener("pointermove", onPointerMove, true);
+      document.removeEventListener("pointerup", onPointerUp, true);
+      const drag = pointerDrag;
+      pointerDrag = null;
+      for (const element of strip.querySelectorAll("[data-liyue-image-index]")) {
+        element.style.opacity = "";
+        element.style.outline = "";
+      }
+      if (!drag?.active) return;
+      suppressPreviewUntil = Date.now() + 400;
+      const target = pointerTarget;
+      pointerTarget = -1;
+      if (target < 0 || target === drag.index) return;
+      const next = read();
+      if (!next[drag.index] || !next[target]) return;
+      // 拖到另一张图上就交换位置：拖过去的图占据目标序号，目标图退回原序号。
+      [next[drag.index], next[target]] = [next[target], next[drag.index]];
+      write(next);
+    }
     const preview = document.createElement("div");
     preview.style.cssText = "display:none;position:fixed;inset:0;z-index:99999;background:#000d;align-items:center;justify-content:center;cursor:zoom-out";
     const previewImage = document.createElement("img");
@@ -512,13 +614,14 @@ app.registerExtension({
         if (dragDepth === 0) resetHighlight();
       });
       target.addEventListener("drop", async (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        resetHighlight();
         const file = [...(event.dataTransfer?.files || [])].find((item) =>
           item.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(item.name)
         );
+        // 内部拖拽排序没有文件，交给外层 tile 处理，避免吞掉事件。
         if (!file) return;
+        event.preventDefault();
+        event.stopPropagation();
+        resetHighlight();
         try {
           const items = read();
           if (!items[index]) return;
@@ -533,31 +636,275 @@ app.registerExtension({
       const parts = name.split("/");
       return api.apiURL(`/view?filename=${encodeURIComponent(parts.pop())}&subfolder=${encodeURIComponent(parts.join("/"))}&type=input`);
     }
+    function splitImageName(name) {
+      const parts = String(name || "").split("/");
+      const filename = parts.pop() || "";
+      return { filename, subfolder: parts.join("/") };
+    }
+
+    // 蒙版编辑器只认节点上的 image 控件，这里挂一个不参与 UI 与序列化的中转控件，
+    // 保存时由官方 saver 回写路径，我们再把结果写回对应的图片项。
+    let maskTargetIndex = -1;
+    let preparingMaskSource = false;
+    const maskWidget = node.addWidget("text", "image", "", (value) => applyMaskedImage(value), { serialize: false });
+    maskWidget.serialize = false;
+    maskWidget.computeSize = () => [0, -4];
+    maskWidget.draw = () => {};
+    maskWidget.hidden = true;
+
+    function commitMaskedResult(index, path, enableMask) {
+      const next = read();
+      if (!next[index]) return;
+      next[index].name = path;
+      if (enableMask) next[index].mask = true;
+      write(next);
+      // 插件会顺手把结果图塞进节点预览，这里清掉，保持节点只有自绘面板。
+      setTimeout(() => {
+        node.imgs = undefined;
+        node.imageIndex = null;
+        if (app.nodeOutputs) delete app.nodeOutputs[node.id];
+        app.graph?.setDirtyCanvas(true, true);
+      }, 60);
+    }
+
+    function applyMaskedImage(value) {
+      const path = String(value || "").replace(/\s*\[(?:input|output|temp)\]\s*$/i, "").trim();
+      if (!path || maskTargetIndex < 0) return;
+      const index = maskTargetIndex;
+      maskTargetIndex = -1;
+      maskWidget.value = "";
+      commitMaskedResult(index, path, true);
+    }
+
+    // 第三方遮罩编辑器（Goohaitools / BLUEBOX 等）保存时直接给控件赋值，
+    // 不触发 callback，这里用赋值代理把结果落到当前右键的那张图上。
+    installWidgetValueWatch(maskWidget, (value) => {
+      if (preparingMaskSource) return; // 打开编辑器前的准备赋值，不算编辑结果
+      const path = String(value ?? "").replace(/\s*\[(?:input|output|temp)\]\s*$/i, "").trim();
+      if (!path || maskTargetIndex < 0) return;
+      const index = maskTargetIndex;
+      if (read()[index]?.name === path) return;
+      maskTargetIndex = -1;
+      commitMaskedResult(index, path, /(painted-masked|painted-output)/i.test(path));
+      maskWidget.value = "";
+    });
+
+    // 把图库图片摆到 input 根目录，兼容只按根目录拼 /view 地址的插件
+    async function stageInputName(name) {
+      try {
+        const response = await api.fetchApi(`/prompt_vault/stage_input?name=${encodeURIComponent(name)}`);
+        if (!response.ok) return "";
+        const data = await response.json();
+        return data?.filename ? String(data.filename) : "";
+      } catch (error) {
+        return "";
+      }
+    }
+
+    // 借用官方 LoadImage 上的第三方菜单项（Goohaitools 遮罩编辑器、BLUEBOX 编辑器等）
+    function maskMenuEntries() {
+      const types = window.LiteGraph?.registered_node_types;
+      const loadImageType = types ? (types.LoadImage || types["LoadImage"]) : null;
+      const hook = loadImageType?.prototype?.getExtraMenuOptions;
+      if (typeof hook !== "function") return [];
+      const bucket = [];
+      try {
+        hook.call(node, app.canvas, bucket);
+      } catch (error) {
+        return [];
+      }
+      return bucket.filter((option) => {
+        if (typeof option?.callback !== "function") return false;
+        const label = typeof option.content === "string" ? option.content : "";
+        if (!label || /Image Canvas/i.test(label)) return false;
+        return /(遮罩|蒙版|mask|bluebox)/i.test(label);
+      });
+    }
+
+    async function runMaskMenuEntry(option, index) {
+      const item = read()[index];
+      if (!item) return;
+      const staged = await stageInputName(item.name);
+      // 打开前的同步赋值要避开 watcher：否则上一次没收尾的目标会被误当成保存结果，
+      // 控件值被清空，编辑器就会弹「请先选择图像」。
+      preparingMaskSource = true;
+      try {
+        maskWidget.value = staged || item.name;
+      } finally {
+        preparingMaskSource = false;
+      }
+      maskTargetIndex = index;
+      try {
+        option.callback?.(null, []);
+      } catch (error) {
+        console.error("[LiyueMediaLoader] 遮罩编辑器打开失败", error);
+      }
+    }
+
+    function openMaskEditor(index) {
+      const item = read()[index];
+      if (!item) return;
+      const { filename, subfolder } = splitImageName(item.name);
+      if (!filename) return;
+      const editor = ComfyApp?.open_maskeditor;
+      if (typeof editor !== "function") {
+        console.warn("[LiyueMediaLoader] 当前前端不支持蒙版编辑器入口。");
+        return;
+      }
+      maskTargetIndex = index;
+      const previousImages = node.images;
+      const previousMedia = node.previewMediaType;
+      node.images = [{ filename, subfolder, type: "input" }];
+      node.previewMediaType = "image";
+      const previousReturn = ComfyApp.clipspace_return_node;
+      ComfyApp.clipspace_return_node = node;
+      try {
+        editor();
+      } finally {
+        ComfyApp.clipspace_return_node = previousReturn;
+      }
+      setTimeout(() => {
+        node.images = previousImages;
+        node.previewMediaType = previousMedia;
+        app.graph?.setDirtyCanvas(true, true);
+      }, 1200);
+    }
+
+    async function copyImage(name) {
+      try {
+        const response = await fetch(imageURL(name));
+        const blob = await response.blob();
+        let png = blob;
+        if (blob.type !== "image/png") {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width; canvas.height = bitmap.height;
+          canvas.getContext("2d").drawImage(bitmap, 0, 0);
+          png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+        }
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      } catch (error) {
+        console.error("Copy image failed:", error);
+      }
+    }
+
+    function saveImage(name) {
+      const link = document.createElement("a");
+      link.href = imageURL(name);
+      link.download = splitImageName(name).filename || "image.png";
+      link.click();
+    }
+
+    const contextMenu = document.createElement("div");
+    contextMenu.style.cssText = "display:none;position:fixed;z-index:100001;min-width:170px;padding:6px;background:#1e1f22;border:1px solid #3a3c40;border-radius:9px;box-shadow:0 16px 40px #000a;color:#e6e7ea;font:12px/1.4 system-ui,sans-serif";
+    document.body.append(contextMenu);
+    function closeContextMenu() {
+      contextMenu.style.display = "none";
+      contextMenu.replaceChildren();
+    }
+    document.addEventListener("pointerdown", (event) => {
+      if (!contextMenu.contains(event.target)) closeContextMenu();
+    }, true);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeContextMenu();
+    });
+    function menuRow(label, action) {
+      const row = document.createElement("button");
+      row.type = "button"; row.textContent = label;
+      row.style.cssText = "display:block;width:100%;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:12px/1.4 inherit;text-align:left;cursor:pointer";
+      row.onmouseenter = () => { row.style.background = "#2f6fdd33"; };
+      row.onmouseleave = () => { row.style.background = "transparent"; };
+      row.onmousedown = (event) => event.preventDefault();
+      row.onclick = () => { closeContextMenu(); action(); };
+      contextMenu.append(row);
+    }
+    function showContextMenu(event, index) {
+      const item = read()[index];
+      if (!item) return;
+      event.preventDefault();
+      event.stopPropagation();
+      contextMenu.replaceChildren();
+      menuRow(t("openImage"), () => window.open(imageURL(item.name), "_blank"));
+      menuRow(t("openMaskEditor"), () => openMaskEditor(index));
+      // 第三方遮罩编辑器（Goohaitools / BLUEBOX 等）装在官方 LoadImage 上，这里借过来用
+      for (const option of maskMenuEntries()) {
+        const label = String(option.content || "").trim();
+        if (!label) continue;
+        menuRow(label, () => { void runMaskMenuEntry(option, index); });
+      }
+      menuRow(t("copyImage"), () => copyImage(item.name));
+      menuRow(t("saveImage"), () => saveImage(item.name));
+      contextMenu.style.display = "block";
+      const rect = contextMenu.getBoundingClientRect();
+      contextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - rect.width - 8))}px`;
+      contextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8))}px`;
+    }
     function render() {
       strip.replaceChildren();
       const items = read();
       for (const [index, item] of items.entries()) {
+        const on = item.enabled !== false;
         const tile = document.createElement("div");
-        tile.style.cssText = "position:relative;width:78px;flex:0 0 78px;text-align:center";
+        tile.style.cssText = "position:relative;width:78px;flex:0 0 78px;text-align:center;cursor:grab;user-select:none";
+        tile.dataset.liyueImageIndex = String(index);
+        tile.addEventListener("pointerdown", (event) => {
+          // 眼睛 / 替换 / 删除按钮上的操作不进入拖拽排序。
+          if (event.button !== 0 || event.target.closest?.("button")) return;
+          pointerDrag = { index, startX: event.clientX, startY: event.clientY, active: false };
+          document.addEventListener("pointermove", onPointerMove, true);
+          document.addEventListener("pointerup", onPointerUp, true);
+        });
         const img = document.createElement("img"); img.src = imageURL(item.name); img.title = t("previewImage");
+        // 关闭原生图片拖拽，避免浏览器把拖动当成“打开图片链接”。
         img.draggable = false;
         img.onload = updateMP;
-        img.style.cssText = `width:62px;height:62px;object-fit:cover;border:1px solid ${item.enabled ? "#08b88a" : "#45474b"};border-radius:7px;cursor:zoom-in;background:#333;${item.enabled ? "" : "filter:grayscale(1);opacity:.45"}`;
+        // ComfyUI 前端把 img 统一成块级元素，text-align 不生效，
+        // 用等宽容器包住图片与角标，按钮行才会和图片严格对齐。
+        img.style.cssText = `display:block;width:62px;height:62px;object-fit:cover;border:1px solid ${on ? "#08b88a" : "#45474b"};border-radius:7px;cursor:zoom-in;background:#333;${on ? "" : "filter:grayscale(1);opacity:.45"}`;
         bindReplacementDrop(img, index);
-        img.onclick = () => { previewImage.src = imageURL(item.name); preview.style.display = "flex"; };
-        const footer = document.createElement("div"); footer.style.cssText = "display:flex;align-items:center;justify-content:center;gap:4px;margin-top:3px;white-space:nowrap";
-        const enable = document.createElement("input"); enable.type = "checkbox"; enable.checked = item.enabled !== false; enable.title = t("enableImage"); enable.style.cssText = "margin:0;flex:0 0 auto";
-        enable.style.accentColor = "#08b88a";
-        enable.onchange = () => { const next = read(); next[index].enabled = enable.checked; write(next); };
+        // 右键用自建菜单，替换浏览器默认菜单，提供蒙版编辑器等入口。
+        tile.oncontextmenu = (event) => showContextMenu(event, index);
+        let pressX = 0, pressY = 0;
+        img.addEventListener("pointerdown", (event) => { pressX = event.clientX; pressY = event.clientY; });
+        img.onclick = (event) => {
+          // 拖拽排序松手时浏览器可能补发 click，位移过大或刚拖过就不弹预览。
+          if (Date.now() < suppressPreviewUntil) return;
+          if (Math.abs(event.clientX - pressX) > 4 || Math.abs(event.clientY - pressY) > 4) return;
+          previewImage.src = imageURL(item.name); preview.style.display = "flex";
+        };
+        const eye = document.createElement("button"); eye.type = "button"; eye.textContent = "👁";
+        eye.title = on ? t("disableImage") : t("enableImage");
+        eye.style.cssText = `position:absolute;left:3px;top:3px;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:${on ? "#0b3a2ecc" : "#111c"};color:${on ? "#29d6a5" : "#8b8f96"};font-size:10px;line-height:18px;text-align:center;cursor:pointer`;
+        if (!on) {
+          const bar = document.createElement("span");
+          bar.style.cssText = "position:absolute;left:2px;top:8px;width:14px;height:2px;background:#c9ccd2;border-radius:1px;transform:rotate(-45deg)";
+          eye.append(bar);
+        }
+        eye.onclick = (event) => { event.stopPropagation(); const next = read(); next[index].enabled = !on; write(next); };
+        const footer = document.createElement("div"); footer.style.cssText = "display:flex;align-items:center;justify-content:center;gap:3px;margin-top:3px;white-space:nowrap";
+        const maskOn = Boolean(item.mask);
+        const mask = document.createElement("button"); mask.type = "button"; mask.textContent = t("maskToggle"); mask.title = maskOn ? t("maskOff") : t("maskOn");
+        mask.style.cssText = `flex:0 0 auto;padding:2px 2px;border:1px solid ${maskOn ? "#08b88a" : "#45474b"};border-radius:4px;background:${maskOn ? "#12382e" : "#26272a"};color:${maskOn ? "#29d6a5" : "#9aa0a8"};font-size:9px;line-height:13px;cursor:pointer`;
+        mask.onclick = (event) => {
+          event.stopPropagation();
+          const next = read();
+          if (!next[index]) return;
+          next[index].mask = !next[index].mask;
+          write(next);
+        };
         const replace = document.createElement("button"); replace.type = "button"; replace.textContent = t("replaceImage", { n: index + 1 }); replace.title = t("replaceImage", { n: index + 1 });
-        replace.style.cssText = "flex:0 0 auto;padding:2px 3px;border:1px solid #087c62;border-radius:4px;background:#12382e;color:#29d6a5;font-size:9px;line-height:13px;cursor:pointer";
+        replace.style.cssText = "flex:0 0 auto;padding:2px 2px;border:1px solid #087c62;border-radius:4px;background:#12382e;color:#29d6a5;font-size:9px;line-height:13px;cursor:pointer";
         replace.onmouseenter = () => { replace.style.background = "#18513f"; replace.style.borderColor = "#08b88a"; };
         replace.onmouseleave = () => { replace.style.background = "#12382e"; replace.style.borderColor = "#087c62"; };
         replace.onclick = () => { replaceIndex = index; picker.multiple = false; picker.click(); };
         const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "×"; remove.title = t("deleteImage");
         remove.style.cssText = "position:absolute;right:3px;top:3px;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:#111c;color:#fff;font-size:14px;line-height:18px;cursor:pointer";
         remove.onclick = () => write(read().filter((_, i) => i !== index));
-        footer.append(enable, replace); tile.append(img, remove, footer); strip.append(tile);
+        const frame = document.createElement("div");
+        frame.style.cssText = "position:relative;width:62px;height:62px;margin:0 auto;";
+        frame.append(img, eye, remove);
+        footer.append(mask, replace);
+        tile.append(frame, footer); strip.append(tile);
       }
       if (items.length < MAX_IMAGES) {
         const plus = document.createElement("button"); plus.textContent = "+"; plus.title = t("addImage");
@@ -566,17 +913,45 @@ app.registerExtension({
         plus.onmouseleave = () => { plus.style.color = "#b7bbc2"; plus.style.borderColor = "#62656b"; };
         plus.onclick = () => { replaceIndex = null; picker.multiple = true; picker.click(); }; strip.append(plus);
       }
-      hint.textContent = t("imageCount", { count: items.length, max: MAX_IMAGES });
+      hint.textContent = t("imageCount", { count: items.length, max: MAX_IMAGES })
+        + (items.length ? t("enabledCount", { on: items.filter((item) => item.enabled !== false).length }) : "");
+    }
+    function outputSpecs() {
+      // 端口顺序与后端一致：宽高提示词 → 图像 1..N → 遮罩（按图片顺序只列已开启的）。
+      // 遮罩只往末尾追加，图像端口索引不会变，已有连线不受影响。
+      const items = controls.enable_images?.value ? read() : [];
+      const specs = [
+        { name: "宽度", type: "INT" },
+        { name: "高度", type: "INT" },
+        { name: "提示词", type: "STRING" },
+      ];
+      for (let index = 0; index < items.length; index += 1) {
+        specs.push({ name: `图像 ${index + 1}`, type: "IMAGE" });
+      }
+      for (const [index, item] of items.entries()) {
+        if (item.mask) specs.push({ name: `遮罩 ${index + 1}`, type: "MASK" });
+      }
+      return specs;
     }
     function syncPorts() {
-      const count = controls.enable_images?.value ? read().length : 0;
-      const wanted = 3 + count;
-      while (node.outputs.length > wanted) {
+      // 图像端口按图片张数固定：图像 1..N 永远对应第 N 张图，眼睛开关不增删端口。
+      const specs = outputSpecs();
+      while (node.outputs.length > specs.length) {
         const index = node.outputs.length - 1;
-        if (node.outputs[index].links?.length) break;
+        const connected = node.isOutputConnected?.(index) ?? Boolean(node.outputs[index].links?.length);
+        if (connected) node.disconnectOutput(index);
         node.removeOutput(index);
       }
-      while (node.outputs.length < wanted) node.addOutput(`图像 ${node.outputs.length - 2}`, "IMAGE");
+      while (node.outputs.length < specs.length) {
+        const spec = specs[node.outputs.length];
+        node.addOutput(spec.name, spec.type);
+      }
+      node.outputs.forEach((output, slot) => {
+        const spec = specs[slot];
+        if (!spec) return;
+        if (output.name !== spec.name) output.name = spec.name;
+        if (output.type !== spec.type) output.type = spec.type;
+      });
       resizeToFit();
     }
 

@@ -78,7 +78,9 @@ function readBackupEntries(value) {
         if (text.length > 250000) throw Error(`「${title}」超过 250000 字`);
         const id = /^[a-zA-Z0-9_-]{1,80}$/.test(String(raw.id || '')) ? String(raw.id) : crypto.randomUUID();
         const category = CATEGORIES.includes(raw.category) ? raw.category : DEFAULT_CATEGORY;
-        entries.push({ id, title: title.slice(0, 120), text, category });
+        const parentId = /^[a-zA-Z0-9_-]{1,80}$/.test(String(raw.parentId || '')) ? String(raw.parentId) : null;
+        const isGroup = raw.isGroup === true;
+        entries.push({ id, title: title.slice(0, 120), text, category, parentId: parentId === id ? null : parentId, isGroup });
     }
     return entries;
 }
@@ -97,7 +99,7 @@ function style() {
 .ly-pa .pa-tabs button[aria-selected=true]{background:#7561b333;border-color:#a18bdc;border-bottom-color:transparent;color:inherit}
 .ly-pa .pa-tab-count{margin-left:7px;font-size:.82em;opacity:.75}
 .ly-pa .pa-body{display:grid;grid-template-columns:260px minmax(0,1fr);flex:1;min-height:0}
-.ly-pa .pa-sidebar{display:flex;flex-direction:column;gap:10px;padding:16px;border-right:1px solid #414651;min-height:0}.ly-pa .pa-list{overflow:auto;flex:1;display:flex;flex-direction:column;gap:6px}.ly-pa .pa-item{display:block;text-align:left;width:100%;white-space:normal;overflow-wrap:anywhere;padding:10px 12px}.ly-pa .pa-item[aria-selected=true]{background:#7561b333;border-color:#a18bdc}.ly-pa .pa-count{color:#acb2c1}.ly-pa .pa-empty{color:#acb2c1;padding:12px 0}
+.ly-pa .pa-sidebar{display:flex;flex-direction:column;gap:10px;padding:16px;border-right:1px solid #414651;min-height:0}.ly-pa .pa-list{overflow:auto;flex:1;display:flex;flex-direction:column;gap:6px}.ly-pa .pa-item{display:flex;align-items:center;gap:6px;text-align:left;width:100%;white-space:normal;overflow-wrap:anywhere;padding:10px 12px;cursor:grab;user-select:none}.ly-pa .pa-item.pa-dragging{opacity:.45}.ly-pa .pa-item.pa-multi{background:#5a4b8f55;border-color:#8c77d0}.ly-pa .pa-item.pa-drop-before{box-shadow:inset 0 2px 0 #a18bdc}.ly-pa .pa-item.pa-drop-after{box-shadow:inset 0 -2px 0 #a18bdc}.ly-pa .pa-item.pa-drop-into{outline:2px dashed #a99bed;outline-offset:-2px}.ly-pa .pa-caret{width:14px;flex:0 0 14px;text-align:center;opacity:.7;cursor:pointer;font-size:12px}.ly-pa .pa-label{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}.ly-pa .pa-tag{margin-left:6px;padding:0 5px;border-radius:4px;background:#ffffff14;color:#acb2c1;font-size:.72em}.ly-pa .pa-ghost{position:fixed;z-index:2147483000;pointer-events:none;padding:6px 10px;border-radius:8px;border:1px solid #a18bdc;background:#3a3350ee;color:#fff;font-size:14px;box-shadow:0 8px 24px #0007;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly-pa .pa-item[aria-selected=true]{background:#7561b333;border-color:#a18bdc}.ly-pa .pa-count{color:#acb2c1}.ly-pa .pa-empty{color:#acb2c1;padding:12px 0}
 .ly-pa .pa-editor{display:flex;flex-direction:column;gap:12px;padding:16px 20px;min-width:0;min-height:0}.ly-pa .pa-title{width:100%}.ly-pa .pa-text{flex:1;resize:none;width:100%;min-height:100px;line-height:1.65;tab-size:2}.ly-pa .pa-tools{display:flex;flex-wrap:wrap;gap:8px}.ly-pa .pa-status{min-height:48px;padding:10px 20px;border-top:1px solid #414651;color:#b9aedb;overflow-wrap:anywhere}.ly-pa .pa-status[data-error=true]{color:#f4a799}.ly-pa .pa-drop{border:1px dashed #747083;border-radius:8px;padding:10px;text-align:center;color:#c4bdd7}.ly-pa.pa-dragging .pa-drop{background:#7761ca33;border-color:#b39aff}.ly-pa .pa-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:#f4a799}.ly-pa [hidden]{display:none!important}
 @media(max-width:700px){.ly-pa .pa-header{flex-wrap:wrap;padding:12px}.ly-pa h2{flex-basis:70%}.ly-pa .pa-tabs{padding:0 12px;overflow:auto}.ly-pa .pa-body{grid-template-columns:1fr;grid-template-rows:190px minmax(0,1fr)}.ly-pa .pa-sidebar{border-right:0;border-bottom:1px solid #414651;padding:10px}.ly-pa .pa-sidebar .pa-drop{display:none}.ly-pa .pa-editor{padding:12px}.ly-pa .pa-header button{padding:6px 9px}}
 `;
@@ -112,10 +114,15 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     const dialog = document.createElement('dialog');
     dialog.className = 'ly-pa'; dialog.dataset.liyuePromptAssets = '';
     dialog.setAttribute('aria-label', '资产提示词');
-    dialog.innerHTML = `<div class="pa-shell"><header class="pa-header"><h2>资产提示词</h2><button data-action="capture">保存当前提示词</button><button data-action="import">导入 TXT</button><button data-action="export-all">导出备份</button><button data-action="import-all">一键导入</button><button data-action="close" aria-label="关闭资产提示词">关闭</button></header><nav class="pa-tabs" role="tablist" aria-label="提示词模块">${CATEGORIES.map(category => `<button type="button" role="tab" data-category="${category}" aria-selected="false">${category}<span class="pa-tab-count">0</span></button>`).join('')}</nav><div class="pa-body"><aside class="pa-sidebar"><input class="pa-search" type="search" placeholder="搜索当前模块提示词" aria-label="搜索当前模块提示词"><button data-action="new">＋ 新建提示词</button><div class="pa-list" role="listbox" aria-label="已保存的提示词"></div><span class="pa-count"></span><div class="pa-drop">拖入 TXT · 支持批量</div></aside><section class="pa-editor"><input class="pa-title" maxlength="120" placeholder="存档名称" aria-label="存档名称"><textarea class="pa-text" placeholder="在此编写或粘贴提示词" aria-label="存档提示词" spellcheck="false"></textarea><div class="pa-tools"><button class="pa-primary" data-action="use">使用</button><button data-action="save">保存修改</button><button data-action="duplicate">存为副本</button><button data-action="export-text">导出 TXT</button><button class="pa-danger" data-action="delete">删除</button></div><div class="pa-confirm" hidden><span>删除此存档？</span><button data-action="delete-cancel">取消</button><button class="pa-danger" data-action="delete-confirm">确认删除</button></div></section></div><footer class="pa-status" role="status" aria-live="polite">正在读取提示词库…</footer><input class="pa-file" type="file" accept=".txt,text/plain" multiple hidden><input class="pa-json-file" type="file" accept=".json,application/json" hidden></div>`;
+    dialog.innerHTML = `<div class="pa-shell"><header class="pa-header"><h2>资产提示词</h2><button data-action="capture">保存当前提示词</button><button data-action="import">导入 TXT</button><button data-action="export-all">导出备份</button><button data-action="import-all">一键导入</button><button data-action="close" aria-label="关闭资产提示词">关闭</button></header><nav class="pa-tabs" role="tablist" aria-label="提示词模块">${CATEGORIES.map(category => `<button type="button" role="tab" data-category="${category}" aria-selected="false">${category}<span class="pa-tab-count">0</span></button>`).join('')}</nav><div class="pa-body"><aside class="pa-sidebar"><input class="pa-search" type="search" placeholder="搜索当前模块提示词" aria-label="搜索当前模块提示词"><button data-action="new">＋ 新建提示词</button><button data-action="new-group">＋ 新建分组</button><div class="pa-list" role="listbox" aria-label="已保存的提示词"></div><span class="pa-count"></span><div class="pa-drop">拖入 TXT · 支持批量</div></aside><section class="pa-editor"><input class="pa-title" maxlength="120" placeholder="存档名称" aria-label="存档名称"><textarea class="pa-text" placeholder="在此编写或粘贴提示词" aria-label="存档提示词" spellcheck="false"></textarea><div class="pa-tools"><button class="pa-primary" data-action="use">使用</button><button data-action="save">保存修改</button><button data-action="duplicate">存为副本</button><button data-action="export-text">导出 TXT</button><button class="pa-danger" data-action="delete">删除</button></div><div class="pa-confirm" hidden><span>删除此存档？</span><button data-action="delete-cancel">取消</button><button class="pa-danger" data-action="delete-confirm">确认删除</button></div></section></div><footer class="pa-status" role="status" aria-live="polite">正在读取提示词库…</footer><input class="pa-file" type="file" accept=".txt,text/plain" multiple hidden><input class="pa-json-file" type="file" accept=".json,application/json" hidden></div>`;
     const $ = selector => dialog.querySelector(selector);
     const title = $('.pa-title'), body = $('.pa-text'), list = $('.pa-list'), search = $('.pa-search');
     let snapshot = null, selected = null, baseline = '', busy = false;
+    const multi = new Set();
+    const collapsed = new Set();
+    let drag = null;
+    let dropTarget = null;
+    let suppressClickUntil = 0;
     let activeCategory = DEFAULT_CATEGORY;
     const fingerprint = () => JSON.stringify([title.value, body.value]);
     const dirty = () => fingerprint() !== baseline;
@@ -134,12 +141,18 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     });
     const moduleEntries = (entries = snapshot?.entries || []) => entries.filter(entry => entry.category === activeCategory);
     const clearEditor = () => {
-        selected = null; title.value = ''; body.value = '';
+        selected = null; title.value = ''; body.value = ''; multi.clear();
+        body.disabled = false; body.placeholder = '在此编写或粘贴提示词';
         baseline = fingerprint(); $('.pa-confirm').hidden = true;
     };
     const choose = entry => {
         if (entry?.category) activeCategory = entry.category;
-        selected = entry?.id || null; title.value = entry?.title || ''; body.value = entry?.text || '';
+        const isGroup = entry?.isGroup === true;
+        selected = entry?.id || null; title.value = entry?.title || ''; body.value = isGroup ? '' : (entry?.text || '');
+        body.disabled = isGroup;
+        body.placeholder = isGroup ? '分组只用于归类，不能存提示词' : '在此编写或粘贴提示词';
+        multi.clear();
+        if (selected) multi.add(selected);
         baseline = fingerprint(); $('.pa-confirm').hidden = true; render();
     };
     function renderTabs() {
@@ -150,27 +163,228 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             button.querySelector('.pa-tab-count').textContent = String(count);
         }
     }
+    // ---------------------------------------------------------------------
+    // 层级列表：parentId 决定父子，数组顺序决定同级顺序
+    // ---------------------------------------------------------------------
+    const childLists = () => {
+        const map = new Map();
+        const entries = moduleEntries();
+        const ids = new Set(entries.map(entry => entry.id));
+        for (const entry of entries) {
+            const parent = ids.has(entry.parentId) ? entry.parentId : null;
+            if (!map.has(parent)) map.set(parent, []);
+            map.get(parent).push(entry);
+        }
+        return map;
+    };
+    const descendantIds = id => {
+        const out = new Set();
+        const entries = snapshot?.entries || [];
+        let grew = true;
+        while (grew) {
+            grew = false;
+            for (const entry of entries) {
+                if (entry.parentId && (entry.parentId === id || out.has(entry.parentId)) && !out.has(entry.id)) {
+                    out.add(entry.id); grew = true;
+                }
+            }
+        }
+        return out;
+    };
+    const deleteIds = () => {
+        const roots = multi.size ? [...multi] : (selected ? [selected] : []);
+        const all = new Set(roots);
+        for (const id of roots) for (const child of descendantIds(id)) all.add(child);
+        return all;
+    };
+    // 展开成带层级的行；搜索时忽略折叠，只保留命中的条目
+    function treeRows() {
+        const children = childLists();
+        const rows = [];
+        const walk = (parentId, depth) => {
+            for (const entry of children.get(parentId) || []) {
+                const kids = children.get(entry.id) || [];
+                rows.push({ entry, depth, hasChildren: kids.length > 0 });
+                if (kids.length && !collapsed.has(entry.id)) walk(entry.id, depth + 1);
+            }
+        };
+        walk(null, 0);
+        return rows;
+    }
     function render() {
         list.replaceChildren();
         const query = search.value.trim().toLowerCase();
         const entries = moduleEntries();
-        const visible = entries.filter(entry => `${entry.title}\n${entry.text}`.toLowerCase().includes(query));
-        for (const entry of visible) {
-            const button = document.createElement('button'); button.className = 'pa-item'; button.type = 'button';
-            button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(selected === entry.id));
-            button.textContent = entry.title; button.title = entry.title; button.disabled = busy;
-            button.onclick = () => { if (!busy && canLeave()) choose(entry); }; list.append(button);
+        const rows = treeRows();
+        const visible = query
+            ? rows.filter(row => `${row.entry.title}\n${row.entry.text}`.toLowerCase().includes(query))
+            : rows;
+        for (const row of visible) {
+            const { entry, depth } = row;
+            const button = document.createElement('button');
+            button.className = 'pa-item'; button.type = 'button';
+            button.dataset.entryId = entry.id;
+            button.setAttribute('role', 'option');
+            button.setAttribute('aria-selected', String(selected === entry.id));
+            if (multi.has(entry.id)) button.classList.add('pa-multi');
+            button.title = entry.title; button.disabled = busy;
+            button.style.paddingLeft = `${10 + depth * 14}px`;
+            const caret = document.createElement('span');
+            caret.className = 'pa-caret';
+            if (row.hasChildren) {
+                caret.textContent = collapsed.has(entry.id) ? '▸' : '▾';
+                caret.title = collapsed.has(entry.id) ? '展开子级' : '收起子级';
+                caret.addEventListener('pointerdown', event => event.stopPropagation());
+                caret.addEventListener('click', event => {
+                    event.stopPropagation();
+                    if (collapsed.has(entry.id)) collapsed.delete(entry.id); else collapsed.add(entry.id);
+                    render();
+                });
+            }
+            const label = document.createElement('span');
+            label.className = 'pa-label'; label.textContent = entry.title;
+            button.append(caret, label);
+            if (entry.isGroup) {
+                const tag = document.createElement('span'); tag.className = 'pa-tag'; tag.textContent = '分组';
+                button.append(tag);
+            } else if (!String(entry.text || '').trim()) {
+                const tag = document.createElement('span'); tag.className = 'pa-tag'; tag.textContent = '空';
+                button.append(tag);
+            }
+            button.onclick = event => {
+                if (busy || Date.now() < suppressClickUntil) return;
+                if (event.ctrlKey || event.metaKey) {
+                    if (multi.has(entry.id)) multi.delete(entry.id); else multi.add(entry.id);
+                    render(); return;
+                }
+                if (event.shiftKey && selected) {
+                    const ids = visible.map(item => item.entry.id);
+                    const from = ids.indexOf(selected), to = ids.indexOf(entry.id);
+                    if (from >= 0 && to >= 0) {
+                        multi.clear();
+                        for (const id of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) multi.add(id);
+                        render(); return;
+                    }
+                }
+                if (!canLeave()) return;
+                choose(entry);
+            };
+            button.addEventListener('pointerdown', event => beginDrag(event, entry, button));
+            list.append(button);
         }
-        if (!visible.length) { const empty = document.createElement('span'); empty.className = 'pa-empty'; empty.textContent = query ? '没有匹配的提示词' : '这个模块还没有提示词'; list.append(empty); }
+        if (!visible.length) {
+            const empty = document.createElement('span'); empty.className = 'pa-empty';
+            empty.textContent = query ? '没有匹配的提示词' : '这个模块还没有提示词';
+            list.append(empty);
+        }
         $('.pa-count').textContent = `本模块 ${entries.length} 条 · 全部 ${snapshot?.entries.length || 0} 条`;
-        const selectedExists = Boolean(snapshot?.entries.some(entry => entry.id === selected));
-        $('[data-action=delete]').disabled = busy || !selectedExists;
+        const current = snapshot?.entries.find(entry => entry.id === selected);
+        const groupSelected = current?.isGroup === true;
+        $('[data-action=use]').disabled = busy || groupSelected;
+        $('[data-action=export-text]').disabled = busy || groupSelected;
+        $('[data-action=delete]').disabled = busy || deleteIds().size === 0;
         renderTabs();
+    }
+    function clearDropMarks() {
+        for (const item of list.querySelectorAll('.pa-item')) item.classList.remove('pa-drop-before', 'pa-drop-after', 'pa-drop-into');
+    }
+    function beginDrag(event, entry, button) {
+        if (event.button !== 0 || busy || event.target.closest?.('.pa-caret')) return;
+        drag = { entry, button, startX: event.clientX, startY: event.clientY, active: false, ghost: null, ids: [] };
+        document.addEventListener('pointermove', onDragMove, true);
+        document.addEventListener('pointerup', onDragEnd, true);
+    }
+    function dragIds() {
+        if (!drag) return [];
+        if (multi.has(drag.entry.id) && multi.size > 1) return [...multi];
+        return [drag.entry.id];
+    }
+    function onDragMove(event) {
+        if (!drag) return;
+        if (!drag.active) {
+            if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
+            drag.active = true;
+            drag.ids = dragIds();
+            const ghost = document.createElement('div');
+            ghost.className = 'pa-ghost';
+            ghost.textContent = drag.ids.length > 1 ? `移动 ${drag.ids.length} 条` : drag.entry.title;
+            // 原生 dialog 在顶层，拖影必须挂在 dialog 内才不会被遮住
+            dialog.append(ghost);
+            drag.ghost = ghost;
+            drag.button.classList.add('pa-dragging');
+        }
+        if (drag.ghost) {
+            drag.ghost.style.left = `${event.clientX + 12}px`;
+            drag.ghost.style.top = `${event.clientY + 12}px`;
+        }
+        clearDropMarks();
+        dropTarget = null;
+        const element = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('.pa-item');
+        if (!element || !list.contains(element)) return;
+        const targetEntry = snapshot?.entries?.find(item => item.id === element.dataset.entryId);
+        if (!targetEntry || drag.ids.includes(targetEntry.id)) return;
+        // 不能把父级拖进自己的子孙里，否则会形成环
+        if (drag.ids.some(id => descendantIds(id).has(targetEntry.id))) return;
+        const rect = element.getBoundingClientRect();
+        const ratio = (event.clientY - rect.top) / rect.height;
+        // 只有分组才能作为父级，普通条目只允许排到它前面/后面
+        const canNest = targetEntry.isGroup === true;
+        const mode = canNest
+            ? (ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'into')
+            : (ratio < 0.5 ? 'before' : 'after');
+        dropTarget = { id: targetEntry.id, mode };
+        element.classList.add(mode === 'into' ? 'pa-drop-into' : mode === 'before' ? 'pa-drop-before' : 'pa-drop-after');
+    }
+    function onDragEnd() {
+        document.removeEventListener('pointermove', onDragMove, true);
+        document.removeEventListener('pointerup', onDragEnd, true);
+        if (!drag) return;
+        const active = drag.active;
+        const ids = drag.ids || [];
+        drag.ghost?.remove();
+        drag.button.classList.remove('pa-dragging');
+        clearDropMarks();
+        const target = dropTarget;
+        drag = null; dropTarget = null;
+        if (!active) return;
+        suppressClickUntil = Date.now() + 350;
+        if (target) void applyDrop(ids, target);
+    }
+    // 落点：before/after 变同级，into 变子级（父级也可以存提示词）
+    async function applyDrop(ids, target) {
+        if (busy || !snapshot || !ids.length) return;
+        await operation(async () => {
+            const moving = snapshot.entries.filter(entry => ids.includes(entry.id));
+            if (!moving.length) return;
+            const rest = snapshot.entries.filter(entry => !ids.includes(entry.id));
+            const targetEntry = rest.find(entry => entry.id === target.id);
+            if (!targetEntry) return;
+            if (target.mode === 'into' && targetEntry.isGroup !== true) return;
+            const parentId = target.mode === 'into' ? targetEntry.id : (targetEntry.parentId || null);
+            const moved = moving.map(entry => ({ ...entry, parentId, category: targetEntry.category }));
+            const index = rest.findIndex(entry => entry.id === targetEntry.id);
+            rest.splice(target.mode === 'before' ? index : index + 1, 0, ...moved);
+            if (target.mode === 'into') collapsed.delete(targetEntry.id);
+            await persist(rest);
+            status('已更新层级顺序');
+        });
     }
     const readEditor = () => {
         if (!title.value.trim()) throw Error('请填写存档名称');
-        if (!body.value.trim() || body.value.length > 250000) throw Error('提示词不能为空且不能超过 250000 字');
-        return { id: selected || crypto.randomUUID(), title: title.value.trim(), text: body.value, category: activeCategory };
+        const current = snapshot?.entries.find(entry => entry.id === selected);
+        const isGroup = current?.isGroup === true;
+        if (!isGroup) {
+            if (!body.value.trim()) throw Error('提示词不能为空');
+            if (body.value.length > 250000) throw Error('提示词不能超过 250000 字');
+        }
+        return {
+            id: selected || crypto.randomUUID(),
+            title: title.value.trim(),
+            text: isGroup ? '' : body.value,
+            category: activeCategory,
+            parentId: current?.parentId || null,
+            isGroup,
+        };
     };
     const persist = async entries => {
         const response = await fetchApi(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: snapshot.revision, entries }) });
@@ -190,7 +404,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         await operation(async () => {
             const { imported, ignored } = await readTextFiles(files, moduleEntries());
             if (!imported.length) throw Error('请拖入 TXT 文本文件');
-            const entries = imported.map(entry => ({ ...entry, category: activeCategory }));
+            const entries = imported.map(entry => ({ ...entry, category: activeCategory, parentId: null }));
             await persist([...snapshot.entries, ...entries]); choose(entries[0]);
             status(`已保存 ${entries.length} 条提示词到「${activeCategory}」${ignored.length ? `，已跳过 ${ignored.length} 个非 TXT 文件` : ''}`);
         });
@@ -208,6 +422,8 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         status(`已导出 ${snapshot.entries.length} 条到 ${filename}，换电脑后用「一键导入」还原`);
     };
     const exportText = () => {
+        const current = snapshot?.entries.find(entry => entry.id === selected);
+        if (current?.isGroup === true) return status('分组没有提示词', true);
         const text = body.value;
         if (!text.trim()) return status('提示词为空', true);
         const name = safeFileName(title.value.trim() || '提示词');
@@ -257,16 +473,43 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         if (action === 'import-all') return $('.pa-json-file').click();
         if (action === 'export-all') return exportBackup();
         if (action === 'export-text') return exportText();
-        if (action === 'new') { if (canLeave()) { choose({ id: crypto.randomUUID(), title: uniqueTitle('新提示词', moduleEntries()), text: '', category: activeCategory }); title.focus(); title.select(); } return; }
-        if (action === 'delete') { $('.pa-confirm').hidden = false; return; }
+        if (action === 'new') { if (canLeave()) { choose({ id: crypto.randomUUID(), title: uniqueTitle('新提示词', moduleEntries()), text: '', category: activeCategory, parentId: null, isGroup: false }); title.focus(); title.select(); } return; }
+        if (action === 'new-group') {
+            if (!canLeave()) return;
+            // 分组只用来归类，落库后才能马上把其他条目拖进去
+            void operation(async () => {
+                const entry = { id: crypto.randomUUID(), title: uniqueTitle('新分组', moduleEntries()), text: '', category: activeCategory, parentId: null, isGroup: true };
+                await persist([...snapshot.entries, entry]);
+                choose(entry); collapsed.delete(entry.id);
+                title.focus(); title.select();
+                status('已新建分组，可直接往里拖条目');
+            });
+            return;
+        }
+        if (action === 'delete') {
+            const ids = deleteIds();
+            if (!ids.size) return;
+            const roots = multi.size ? multi.size : (selected ? 1 : 0);
+            const extra = Math.max(0, ids.size - roots);
+            $('.pa-confirm').querySelector('span').textContent = extra > 0
+                ? `删除这 ${ids.size} 条存档？其中 ${extra} 条是子级，会一起删除。`
+                : `删除这 ${ids.size} 条存档？`;
+            $('.pa-confirm').hidden = false;
+            return;
+        }
         if (action === 'delete-cancel') { $('.pa-confirm').hidden = true; return; }
-        if (action === 'use') { if (!body.value.trim()) return status('提示词为空', true); apply(body.value); baseline = fingerprint(); dialog.close(); return; }
+        if (action === 'use') {
+            const current = snapshot?.entries.find(entry => entry.id === selected);
+            if (current?.isGroup === true) return status('分组没有提示词', true);
+            if (!body.value.trim()) return status('提示词为空', true);
+            apply(body.value); baseline = fingerprint(); dialog.close(); return;
+        }
         void operation(async () => {
             if (action === 'capture') {
                 if (!canLeave()) return;
                 const text = String(getCurrent() || '');
                 if (!text.trim()) throw Error('当前节点的提示词为空');
-                const entry = { id: crypto.randomUUID(), title: uniqueTitle(currentPromptTitle(), moduleEntries()), text, category: activeCategory };
+                const entry = { id: crypto.randomUUID(), title: uniqueTitle(currentPromptTitle(), moduleEntries()), text, category: activeCategory, parentId: null };
                 await persist([...snapshot.entries, entry]); choose(entry); title.focus(); title.select(); status(`已存入「${activeCategory}」，可修改名称后保存`);
             } else if (action === 'save') {
                 const entry = readEditor(), entries = snapshot.entries.filter(item => item.id !== entry.id);
@@ -277,10 +520,14 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
                 const entry = readEditor(); entry.id = crypto.randomUUID(); entry.title = uniqueTitle(entry.title, moduleEntries());
                 await persist([...snapshot.entries, entry]); choose(entry); status('副本已保存');
             } else if (action === 'delete-confirm') {
-                await persist(snapshot.entries.filter(item => item.id !== selected));
+                const ids = deleteIds();
+                if (!ids.size) return;
+                await persist(snapshot.entries.filter(item => !ids.has(item.id)));
+                multi.clear();
+                if (selected && ids.has(selected)) selected = null;
                 const next = moduleEntries()[0];
                 if (next) choose(next); else clearEditor();
-                render(); status('存档已删除');
+                status(`已删除 ${ids.size} 条`);
             }
         });
     });

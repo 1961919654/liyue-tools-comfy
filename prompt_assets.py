@@ -41,10 +41,40 @@ def validate_entries(entries):
             raise ValueError("提示词存档标识无效或重复")
         if not isinstance(title, str) or not title.strip() or len(title) > 120:
             raise ValueError("标题不能为空且不能超过 120 字")
-        if not isinstance(text, str) or not text.strip() or len(text) > 250_000 or "\x00" in text:
-            raise ValueError("提示词不能为空且不能超过 250000 字")
+        # 分组节点可以暂时不写内容，所以这里只校验类型与长度
+        if not isinstance(text, str) or len(text) > 250_000 or "\x00" in text:
+            raise ValueError("提示词不能超过 250000 字")
+        parent = entry.get("parentId")
+        if not isinstance(parent, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", parent) or parent == key:
+            parent = None
         seen.add(key)
-        result.append({"id": key, "title": title.strip(), "text": text, "category": category})
+        result.append({
+            "id": key, "title": title.strip(), "text": text,
+            "category": category, "parentId": parent,
+            "isGroup": entry.get("isGroup") is True,
+        })
+
+    # 父级一律视为分组（分组只用于归类，不存提示词）
+    by_id = {item["id"]: item for item in result}
+    for item in result:
+        parent = item["parentId"]
+        if parent and parent in by_id:
+            by_id[parent]["isGroup"] = True
+    # 父级必须存在且同模块；顺带把环断开，避免前端渲染死循环
+    for item in result:
+        parent = item["parentId"]
+        if parent and (parent not in by_id or by_id[parent]["category"] != item["category"]):
+            item["parentId"] = None
+    for item in result:
+        chain = set()
+        cursor = item
+        while cursor and cursor.get("parentId"):
+            parent = cursor["parentId"]
+            if parent in chain or parent == item["id"]:
+                item["parentId"] = None
+                break
+            chain.add(parent)
+            cursor = by_id.get(parent)
     return result
 
 

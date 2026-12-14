@@ -678,6 +678,28 @@ def register_routes():
             return web.json_response({"error": str(exc)}, status=500)
         return web.json_response({"filename": name})
 
+    @routes.get("/prompt_vault/stage_input")
+    async def stage_input(request):
+        """把 input 目录下（可带子目录）的图片复制到 input 根目录，返回文件名。
+
+        部分遮罩编辑器只按 input 根目录拼 /view 地址，先摆到根目录再打开最稳。
+        """
+        name = str(request.query.get("name") or "").replace("\\", "/").strip("/")
+        if not name:
+            return web.json_response({"error": "缺少文件名"}, status=400)
+        root = Path(folder_paths.get_input_directory()).resolve()
+        try:
+            target = (root / name).resolve()
+        except OSError:
+            return web.json_response({"error": "路径无效"}, status=400)
+        if not target.is_relative_to(root) or not target.is_file():
+            return web.json_response({"error": "文件不存在"}, status=404)
+        try:
+            filename = await asyncio.to_thread(_stage_for_view_sync, target)
+        except OSError as exc:
+            return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"filename": filename})
+
     @routes.get("/prompt_vault/pick_dir")
     async def pick_dir(request):
         initial = str(request.query.get("initial") or "")
