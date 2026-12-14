@@ -12,7 +12,7 @@ const UI_TEXT = {
     previewImage: "Click to preview", dropReplaceImage: "Drop a local image here to replace", enableImage: "Enable this image", disableImage: "Click to stop outputting this image", deleteImage: "Delete image", addImage: "Add image",
     imageCount: "{count} / {max} images · Drop images here", enabledCount: " · {on} enabled",
     limitImageMaxEdge: "Limit image max edge", imageSnapMultiple: "Align all images to multiple of",
-    imageMaxEdge: "Max edge (px)", useImage1Resolution: "Use Image 1 resolution",
+    imageMaxEdge: "Max edge (px)", useImage1Resolution: "Use Image 1 resolution", unlimitedEdge: "Unlimited",
     aspectRatio: "Aspect ratio", ratioValue: "Ratio", alignMultiple: "Align to multiple", edgeRule: "Edge rule",
     edgePixels: "Edge pixels", megapixelsTarget: "Megapixel target",
     aspectRatioMode: "Aspect Ratio", megapixelMode: "Megapixels", customSizeMode: "Custom size",
@@ -29,7 +29,7 @@ const UI_TEXT = {
     previewImage: "点击放大预览", dropReplaceImage: "拖入本地图片即可替换", enableImage: "启用此图像", disableImage: "点击停用此图像（不输出）", deleteImage: "删除图像", addImage: "添加图片",
     imageCount: "{count} / {max} 张 · 可拖入图片", enabledCount: " · 已启用 {on} 张",
     limitImageMaxEdge: "限制图像最大边", imageSnapMultiple: "所有图像对齐倍数",
-    imageMaxEdge: "最大边像素", useImage1Resolution: "使用图像 1 分辨率",
+    imageMaxEdge: "最大边像素", useImage1Resolution: "使用图像 1 分辨率", unlimitedEdge: "无限制",
     aspectRatio: "宽高比", ratioValue: "比例", alignMultiple: "对齐倍数", edgeRule: "边长规则",
     edgePixels: "边长像素", megapixelsTarget: "百万像素目标",
     aspectRatioMode: "宽高比", megapixelMode: "百万像素", customSizeMode: "自定宽高",
@@ -118,6 +118,7 @@ app.registerExtension({
       .replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? `{${name}}`));
     const optionText = (name, value) => {
       if (value === "OFF") return uiLanguage === "zh" ? "关闭" : "Off";
+      if (value === "无限制") return t("unlimitedEdge");
       if (name === "edge_limit") return value === "最小边" ? t("edgeMin") : value === "最大边" ? t("edgeMax") : String(value);
       if (name === "resolution_mode") return value === "边长像素" ? t("aspectRatioMode") : value === "百万像素" ? t("megapixelMode") : value === "自定义宽高" ? t("customSizeMode") : String(value);
       return String(value);
@@ -290,8 +291,9 @@ app.registerExtension({
       }
       select.value = String(widget.value);
       select.onchange = () => {
-        widget.value = ["edge_resolution", "image_max_edge", "image_snap_multiple"].includes(name) && select.value !== "OFF" ? Number(select.value)
-          : name === "round_to_multiple" && select.value !== "OFF" ? Number(select.value) : select.value;
+        const numeric = ["edge_resolution", "image_max_edge", "image_snap_multiple", "round_to_multiple"].includes(name)
+          && select.value !== "OFF" && select.value !== "无限制";
+        widget.value = numeric ? Number(select.value) : select.value;
         widget.callback?.(widget.value); updateMP(); app.graph.setDirtyCanvas(true, true);
       };
       valueBindings.set(name, () => { select.value = String(widget.value); });
@@ -494,7 +496,7 @@ app.registerExtension({
         const first = strip.querySelector("img");
         if (!first?.naturalWidth || !first?.naturalHeight) { mpValue.textContent = image1MPValue.textContent = t("waitingImage1"); return; }
         let width = first.naturalWidth, height = first.naturalHeight;
-        if (controls.enable_images?.value && controls.limit_image_max_edge?.value) {
+        if (controls.enable_images?.value && controls.image_max_edge?.value !== "无限制") {
           const maxEdge = Number(controls.image_max_edge?.value || 2048);
           const scale = Math.min(1, maxEdge / Math.max(width, height));
           width = Math.max(1, Math.round(width * scale));
@@ -1008,24 +1010,24 @@ app.registerExtension({
     toggleControl("enable_images", "images", imageSection);
     toggleControl("enable_resolution", "resolution", sizeSection);
     imageSection.append(strip, hint);
-    checkboxRow("limit_image_max_edge", "limitImageMaxEdge", imageSettings, () => {
-      applyImageSettingsLayout(); updateMP(); resizeToFit();
-    });
     const snapWrap = selectFor("image_snap_multiple", "imageSnapMultiple", imageSettings);
     selectFor("image_max_edge", "imageMaxEdge", maxEdgeChoices);
-    maxEdgeChoices.style.cssText = "min-width:170px";
+    maxEdgeChoices.style.cssText = "flex:1 1 150px;min-width:150px;display:flex";
     imageSettings.append(maxEdgeChoices);
-    // 让「最大边像素」紧跟「限制图像最大边」，开启后纵向排列时的顺序才合理。
     imageSettings.insertBefore(maxEdgeChoices, snapWrap);
     imageSection.append(imageSettings, picker);
-    // 开启「限制图像最大边」时三项控件横排放不下，改为上下排列；关闭时恢复一行。
-    function applyImageSettingsLayout() {
-      const stacked = Boolean(controls.limit_image_max_edge?.value);
-      imageSettings.style.flexDirection = stacked ? "column" : "row";
-      imageSettings.style.alignItems = stacked ? "stretch" : "center";
-      maxEdgeChoices.style.display = stacked ? "flex" : "none";
+    // 「限制图像最大边」开关已移除，「最大边像素」选「无限制」即不缩放
+    imageSettings.style.flexDirection = "row";
+    imageSettings.style.alignItems = "flex-end";
+    // 旧工作流里关闭过限制开关的，迁移成「无限制」
+    if (controls.limit_image_max_edge && controls.limit_image_max_edge.value === false) {
+      controls.limit_image_max_edge.value = true;
+      controls.limit_image_max_edge.callback?.(true);
+      if (controls.image_max_edge) {
+        controls.image_max_edge.value = "无限制";
+        controls.image_max_edge.callback?.("无限制");
+      }
     }
-    applyImageSettingsLayout();
     checkboxRow("use_image1_resolution", "useImage1Resolution", modeRow, updateResolutionMode);
     const aspectRatioControl = selectFor("aspect_ratio", "ratioValue", ratioControls);
     selectFor("round_to_multiple", "alignMultiple", ratioControls);
@@ -1160,6 +1162,15 @@ app.registerExtension({
       this._liyueManualHeight = manualHeight;
       setTimeout(() => {
         if (!this._liyueManualWidth && this.size?.[0] > MIN_NODE_WIDTH) this._liyueManualWidth = this.size[0];
+        // 旧工作流的「限制图像最大边」关闭状态 → 迁移成「无限制」
+        if (controls.limit_image_max_edge?.value === false) {
+          controls.limit_image_max_edge.value = true;
+          controls.limit_image_max_edge.callback?.(true);
+          if (controls.image_max_edge) {
+            controls.image_max_edge.value = "无限制";
+            controls.image_max_edge.callback?.("无限制");
+          }
+        }
         renderPrompt(prompt?.value || ""); render();
         syncToggleState(); syncValueState(); syncCheckboxState();
         syncPorts(); updateResolutionMode(); resizeToFit();

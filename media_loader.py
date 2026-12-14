@@ -174,8 +174,8 @@ class MediaLoader:
                 "megapixels": ("FLOAT", {"default": 1.0, "min": 0.1, "max": 32.0, "step": 0.1}),
                 "round_to_multiple": (["OFF", 8, 16, 32, 64], {"default": 32}),
                 "enable_images": ("BOOLEAN", {"default": False}),
-                "limit_image_max_edge": ("BOOLEAN", {"default": False}),
-                "image_max_edge": ([512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 4096], {"default": 2048}),
+                "limit_image_max_edge": ("BOOLEAN", {"default": True}),
+                "image_max_edge": ([512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 4096, "无限制"], {"default": 2048}),
                 "enable_resolution": ("BOOLEAN", {"default": False}),
                 "use_image1_resolution": ("BOOLEAN", {"default": False}),
                 "image_snap_multiple": (["OFF", 8, 16, 32, 64], {"default": "OFF"}),
@@ -223,7 +223,8 @@ class MediaLoader:
             mask = None
             if (enable_images and enabled) or needs_for_resolution or (enable_images and wants_mask):
                 tensor, mask = nodes.LoadImage().load_image(item["name"])
-                if limit_image_max_edge and enable_images:
+                limit_edge = limit_image_max_edge and str(image_max_edge) != "无限制"
+                if limit_edge and enable_images:
                     tensor, mask = self._limit_long_edge(tensor, int(image_max_edge), mask)
                 if enable_images and image_snap_multiple != "OFF":
                     snap = int(image_snap_multiple)
