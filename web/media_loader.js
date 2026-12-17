@@ -8,9 +8,13 @@ const UI_TEXT = {
   en: {
     promptPlaceholder: "Prompt… Type @ to mention an imported image",
     promptToggle: "Prompt",
-    images: "Images", resolution: "Resolution", image: "Image {n}", replaceImage: "Replace Image {n}",
+    images: "Images", resolution: "Resolution", image: "Image {n}", replaceImage: "Swap {n}",
     previewImage: "Click to preview", dropReplaceImage: "Drop a local image here to replace", enableImage: "Enable this image", disableImage: "Click to stop outputting this image", deleteImage: "Delete image", addImage: "Add image",
     imageCount: "{count} / {max} images · Drop images here", enabledCount: " · {on} enabled",
+    inputImageHint: "{count} workflow image(s) connected: appended after local images, starting at Image {start}",
+    inputSockets: "Image input", maskSockets: "Mask",
+    socketImage: "Image In {n}", socketMask: "Mask In {n}",
+    outWidth: "Width", outHeight: "Height", outPrompt: "Prompt", outImage: "Image {n}", outMask: "Mask {n}",
     limitImageMaxEdge: "Limit image max edge", imageSnapMultiple: "Align all images to multiple of",
     imageMaxEdge: "Max edge (px)", useImage1Resolution: "Use Image 1 resolution", unlimitedEdge: "Unlimited",
     aspectRatio: "Aspect ratio", ratioValue: "Ratio", alignMultiple: "Align to multiple", edgeRule: "Edge rule",
@@ -18,16 +22,22 @@ const UI_TEXT = {
     aspectRatioMode: "Aspect Ratio", megapixelMode: "Megapixels", customSizeMode: "Custom size",
     customWidth: "Width (px)", customHeight: "Height (px)", edgeMin: "Shortest edge", edgeMax: "Longest edge",
     waitingImage1: "Waiting for image 1", result: "Result {mp} MP · {size}",
+    inputImageResolution: "Determined by the connected input image",
     edgeUploadError: "Image upload failed: {name}", imageLabel: "Image {n}",
     maskToggle: "Mask", maskOn: "Output this image's mask", maskOff: "Stop outputting this image's mask",
+    rgbaOn: "Output RGBA (keep the alpha channel)", rgbaOff: "Switch back to RGB (drop the alpha channel)",
     openImage: "Open Image", openMaskEditor: "Open in Mask Editor", copyImage: "Copy Image", saveImage: "Save Image",
   },
   zh: {
     promptPlaceholder: "提示词… 输入 @ 引用已导入图片",
     promptToggle: "提示词",
-    images: "图片", resolution: "分辨率", image: "图像 {n}", replaceImage: "替换图{n}",
+    images: "图片", resolution: "分辨率", image: "图像 {n}", replaceImage: "换图{n}",
     previewImage: "点击放大预览", dropReplaceImage: "拖入本地图片即可替换", enableImage: "启用此图像", disableImage: "点击停用此图像（不输出）", deleteImage: "删除图像", addImage: "添加图片",
     imageCount: "{count} / {max} 张 · 可拖入图片", enabledCount: " · 已启用 {on} 张",
+    inputImageHint: "已接入 {count} 张工作流图像：接在本机图片之后，从图像 {start} 开始",
+    inputSockets: "图像输入", maskSockets: "遮罩",
+    socketImage: "图像输入{n}", socketMask: "遮罩输入{n}",
+    outWidth: "宽度", outHeight: "高度", outPrompt: "提示词", outImage: "图像 {n}", outMask: "遮罩 {n}",
     limitImageMaxEdge: "限制图像最大边", imageSnapMultiple: "所有图像对齐倍数",
     imageMaxEdge: "最大边像素", useImage1Resolution: "使用图像 1 分辨率", unlimitedEdge: "无限制",
     aspectRatio: "宽高比", ratioValue: "比例", alignMultiple: "对齐倍数", edgeRule: "边长规则",
@@ -35,8 +45,10 @@ const UI_TEXT = {
     aspectRatioMode: "宽高比", megapixelMode: "百万像素", customSizeMode: "自定宽高",
     customWidth: "宽度（像素）", customHeight: "高度（像素）", edgeMin: "最小边", edgeMax: "最大边",
     waitingImage1: "等待图像 1", result: "结果 {mp} MP · {size}",
+    inputImageResolution: "由接入的输入图像决定",
     edgeUploadError: "图片上传失败：{name}", imageLabel: "图像 {n}",
     maskToggle: "遮罩", maskOn: "点击输出此图像的遮罩", maskOff: "点击关闭此图像的遮罩输出",
+    rgbaOn: "点击输出 RGBA（保留透明通道）", rgbaOff: "点击切回 RGB（去掉透明通道）",
     openImage: "打开图像", openMaskEditor: "在蒙版编辑器中打开", copyImage: "复制图像", saveImage: "保存图像",
   },
 };
@@ -108,11 +120,57 @@ app.registerExtension({
       "aspect_ratio", "edge_limit", "edge_resolution", "resolution_mode", "megapixels", "round_to_multiple",
       "enable_prompt", "enable_images", "limit_image_max_edge", "image_max_edge", "enable_resolution",
       "use_image1_resolution", "image_snap_multiple", "custom_width", "custom_height",
+      "enable_inputs", "enable_masks",
     ].map((name) => [name, find(name)]));
     const toggleBindings = new Map();
+    const socketBindings = new Map();
     const checkboxBindings = new Map();
     const valueBindings = new Map();
     if (!list) return;
+    // 「输入」「遮罩」开关控制的 12 个可选输入口：图像输入 1..6 与配对的遮罩输入 1..6。
+    const INPUT_SOCKETS = [
+      ...Array.from({ length: 6 }, (_, index) => ({ name: `image${index + 1}`, type: "IMAGE", labelKey: "socketImage", number: index + 1 })),
+      ...Array.from({ length: 6 }, (_, index) => ({ name: `mask${index + 1}`, type: "MASK", labelKey: "socketMask", number: index + 1 })),
+    ];
+    const SOCKET_NAMES = new Set(INPUT_SOCKETS.map((spec) => spec.name));
+    function desiredInputs() {
+      // 两个开关各管各的：遮罩口单独打开也能用，遮罩按输出位号配对。
+      const specs = [];
+      if (controls.enable_inputs?.value) specs.push(...INPUT_SOCKETS.slice(0, 6));
+      if (controls.enable_masks?.value) specs.push(...INPUT_SOCKETS.slice(6));
+      return specs;
+    }
+    function inputConnected(slot) {
+      if (slot == null || !node.inputs?.[slot]) return false;
+      if (typeof node.isInputConnected === "function") return Boolean(node.isInputConnected(slot));
+      return node.inputs[slot].link != null;
+    }
+    function syncInputs() {
+      if (!node.inputs) return;
+      const specs = desiredInputs();
+      const wanted = new Set(specs.map((spec) => spec.name));
+      // 只增删我们自己的接口（含旧版遗留的 image / mask），用户把控件转成输入口的不动。
+      for (let index = node.inputs.length - 1; index >= 0; index -= 1) {
+        const name = node.inputs[index]?.name;
+        if (!SOCKET_NAMES.has(name) && name !== "image" && name !== "mask") continue;
+        if (wanted.has(name)) continue;
+        if (inputConnected(index)) node.disconnectInput(index);
+        node.removeInput(index);
+      }
+      for (const spec of specs) {
+        let slot = node.inputs.findIndex((input) => input.name === spec.name);
+        if (slot < 0) {
+          node.addInput(spec.name, spec.type);
+          slot = node.inputs.length - 1;
+        }
+        const input = node.inputs[slot];
+        if (!input) continue;
+        input.type = spec.type;
+        const label = t(spec.labelKey, { n: spec.number });
+        input.label = label;
+        input.localized_name = label;
+      }
+    }
     let uiLanguage = getUiLanguage();
     const t = (key, values = {}) => (UI_TEXT[uiLanguage][key] || UI_TEXT.en[key] || key)
       .replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? `{${name}}`));
@@ -151,18 +209,19 @@ app.registerExtension({
     // included by measuredRootHeight() so the LiteGraph frame grows with it.
     root.style.cssText = "--ti-accent:#08b88a;width:100%;box-sizing:border-box;padding:8px 9px 26px;background:#202124;color:#f1f2f4;border:1px solid #34363a;border-radius:12px;font:12px/1.35 sans-serif;box-shadow:inset 0 1px 0 #ffffff08";
     const toggles = document.createElement("div");
-    toggles.style.cssText = "display:flex;gap:16px;align-items:center;min-height:34px;margin:1px 0 6px;padding:0 10px;background:#191a1c;border:1px solid #303236;border-radius:10px;box-sizing:border-box";
+    toggles.style.cssText = "display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;min-height:34px;margin:1px 0 6px;padding:0 10px;background:#191a1c;border:1px solid #303236;border-radius:10px;box-sizing:border-box";
     const imageSection = document.createElement("div");
     const imageSettings = document.createElement("div");
     imageSettings.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:7px;padding:9px;background:#191a1c;border:1px solid #303236;border-radius:8px;box-sizing:border-box";
     const maxEdgeChoices = document.createElement("div");
     maxEdgeChoices.style.cssText = "flex:1 1 100%;min-width:170px";
     const strip = document.createElement("div");
-    // In the empty state the add tile is 62px tall; image tiles grow naturally
-    // to include their footer, so a larger fixed minimum only creates dead space.
+    // 三张一排：空格子与图片格子同宽，空状态只保留一行高度。
     strip.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;min-height:62px;overflow:visible";
     const hint = document.createElement("div");
     hint.style.cssText = "color:#aaa;font-size:10px;margin-top:3px";
+    const inputImageHint = document.createElement("div");
+    inputImageHint.style.cssText = "display:none;margin:2px 0 6px;padding:5px 8px;background:#12382e;border:1px solid #087c62;border-radius:7px;color:#29d6a5;font-size:10px;line-height:1.4";
     const sizeSection = document.createElement("div");
     sizeSection.style.cssText = "margin-top:4px";
     const modeRow = document.createElement("div");
@@ -489,12 +548,34 @@ app.registerExtension({
         binding.checkbox.checked = checked;
         binding.section.style.display = checked ? "block" : "none";
       }
+      for (const [name, binding] of socketBindings) binding.checkbox.checked = Boolean(controls[name]?.value);
+    }
+    // 「输入」「遮罩」开关：只控制左侧可选输入口的显示，不隐藏任何面板。
+    function socketToggle(name, label) {
+      const widget = controls[name];
+      if (!widget) return;
+      const wrap = document.createElement("label");
+      wrap.style.cssText = "display:flex;align-items:center;gap:5px;color:#eee;font-size:11px;cursor:pointer";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox"; checkbox.checked = Boolean(widget.value);
+      checkbox.style.accentColor = "#08b88a";
+      checkbox.onchange = () => {
+        widget.value = checkbox.checked; widget.callback?.(widget.value);
+        syncInputs(); syncPorts();
+        app.graph.setDirtyCanvas(true, true);
+      };
+      const text = document.createElement("span"); text.textContent = t(label); text.dataset.lmLabel = label;
+      wrap.append(checkbox, text); toggles.append(wrap);
+      socketBindings.set(name, { checkbox });
     }
 
     function updateMP() {
       if (controls.use_image1_resolution?.value) {
         const first = strip.querySelector("img");
-        if (!first?.naturalWidth || !first?.naturalHeight) { mpValue.textContent = image1MPValue.textContent = t("waitingImage1"); return; }
+        if (!first?.naturalWidth || !first?.naturalHeight) {
+          mpValue.textContent = image1MPValue.textContent = externalSlots().length ? t("inputImageResolution") : t("waitingImage1");
+          return;
+        }
         let width = first.naturalWidth, height = first.naturalHeight;
         if (controls.enable_images?.value && controls.image_max_edge?.value !== "无限制") {
           const maxEdge = Number(controls.image_max_edge?.value || 2048);
@@ -844,13 +925,15 @@ app.registerExtension({
     function render() {
       strip.replaceChildren();
       const items = read();
+      // 三张一排：每格占三分之一宽度，底部按钮等分成 遮罩 / 换图N / RGBA。
+      const tileWidth = "calc((100% - 12px) / 3)";
       for (const [index, item] of items.entries()) {
         const on = item.enabled !== false;
         const tile = document.createElement("div");
-        tile.style.cssText = "position:relative;width:78px;flex:0 0 78px;text-align:center;cursor:grab;user-select:none";
+        tile.style.cssText = `position:relative;width:${tileWidth};display:flex;flex-direction:column;gap:4px;cursor:grab;user-select:none`;
         tile.dataset.liyueImageIndex = String(index);
         tile.addEventListener("pointerdown", (event) => {
-          // 眼睛 / 替换 / 删除按钮上的操作不进入拖拽排序。
+          // 眼睛 / 换图 / 删除按钮上的操作不进入拖拽排序。
           if (event.button !== 0 || event.target.closest?.("button")) return;
           pointerDrag = { index, startX: event.clientX, startY: event.clientY, active: false };
           document.addEventListener("pointermove", onPointerMove, true);
@@ -862,7 +945,7 @@ app.registerExtension({
         img.onload = updateMP;
         // ComfyUI 前端把 img 统一成块级元素，text-align 不生效，
         // 用等宽容器包住图片与角标，按钮行才会和图片严格对齐。
-        img.style.cssText = `display:block;width:62px;height:62px;object-fit:cover;border:1px solid ${on ? "#08b88a" : "#45474b"};border-radius:7px;cursor:zoom-in;background:#333;${on ? "" : "filter:grayscale(1);opacity:.45"}`;
+        img.style.cssText = `display:block;width:100%;height:100%;object-fit:cover;border:1px solid ${on ? "#08b88a" : "#45474b"};border-radius:7px;cursor:zoom-in;background:#333;${on ? "" : "filter:grayscale(1);opacity:.45"}`;
         bindReplacementDrop(img, index);
         // 右键用自建菜单，替换浏览器默认菜单，提供蒙版编辑器等入口。
         tile.oncontextmenu = (event) => showContextMenu(event, index);
@@ -883,10 +966,11 @@ app.registerExtension({
           eye.append(bar);
         }
         eye.onclick = (event) => { event.stopPropagation(); const next = read(); next[index].enabled = !on; write(next); };
-        const footer = document.createElement("div"); footer.style.cssText = "display:flex;align-items:center;justify-content:center;gap:3px;margin-top:3px;white-space:nowrap";
+        const footer = document.createElement("div"); footer.style.cssText = "display:flex;align-items:stretch;gap:3px;width:100%;white-space:nowrap";
+        const toggleStyle = (active) => `flex:1 1 0;min-width:0;padding:2px 1px;border:1px solid ${active ? "#08b88a" : "#45474b"};border-radius:4px;background:${active ? "#12382e" : "#26272a"};color:${active ? "#29d6a5" : "#9aa0a8"};font-size:9px;line-height:13px;cursor:pointer;overflow:hidden;text-overflow:ellipsis`;
         const maskOn = Boolean(item.mask);
         const mask = document.createElement("button"); mask.type = "button"; mask.textContent = t("maskToggle"); mask.title = maskOn ? t("maskOff") : t("maskOn");
-        mask.style.cssText = `flex:0 0 auto;padding:2px 2px;border:1px solid ${maskOn ? "#08b88a" : "#45474b"};border-radius:4px;background:${maskOn ? "#12382e" : "#26272a"};color:${maskOn ? "#29d6a5" : "#9aa0a8"};font-size:9px;line-height:13px;cursor:pointer`;
+        mask.style.cssText = toggleStyle(maskOn);
         mask.onclick = (event) => {
           event.stopPropagation();
           const next = read();
@@ -895,22 +979,32 @@ app.registerExtension({
           write(next);
         };
         const replace = document.createElement("button"); replace.type = "button"; replace.textContent = t("replaceImage", { n: index + 1 }); replace.title = t("replaceImage", { n: index + 1 });
-        replace.style.cssText = "flex:0 0 auto;padding:2px 2px;border:1px solid #087c62;border-radius:4px;background:#12382e;color:#29d6a5;font-size:9px;line-height:13px;cursor:pointer";
+        replace.style.cssText = "flex:1 1 0;min-width:0;padding:2px 1px;border:1px solid #087c62;border-radius:4px;background:#12382e;color:#29d6a5;font-size:9px;line-height:13px;cursor:pointer;overflow:hidden;text-overflow:ellipsis";
         replace.onmouseenter = () => { replace.style.background = "#18513f"; replace.style.borderColor = "#08b88a"; };
         replace.onmouseleave = () => { replace.style.background = "#12382e"; replace.style.borderColor = "#087c62"; };
         replace.onclick = () => { replaceIndex = index; picker.multiple = false; picker.click(); };
+        const rgbaOn = Boolean(item.rgba);
+        const rgba = document.createElement("button"); rgba.type = "button"; rgba.textContent = "RGBA"; rgba.title = rgbaOn ? t("rgbaOff") : t("rgbaOn");
+        rgba.style.cssText = toggleStyle(rgbaOn);
+        rgba.onclick = (event) => {
+          event.stopPropagation();
+          const next = read();
+          if (!next[index]) return;
+          next[index].rgba = !next[index].rgba;
+          write(next);
+        };
         const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "×"; remove.title = t("deleteImage");
         remove.style.cssText = "position:absolute;right:3px;top:3px;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:#111c;color:#fff;font-size:14px;line-height:18px;cursor:pointer";
         remove.onclick = () => write(read().filter((_, i) => i !== index));
         const frame = document.createElement("div");
-        frame.style.cssText = "position:relative;width:62px;height:62px;margin:0 auto;";
+        frame.style.cssText = "position:relative;width:100%;aspect-ratio:1 / 1;border-radius:7px;overflow:hidden";
         frame.append(img, eye, remove);
-        footer.append(mask, replace);
+        footer.append(mask, replace, rgba);
         tile.append(frame, footer); strip.append(tile);
       }
       if (items.length < MAX_IMAGES) {
         const plus = document.createElement("button"); plus.textContent = "+"; plus.title = t("addImage");
-        plus.style.cssText = "width:62px;height:62px;flex:0 0 62px;border:1px dashed #62656b;border-radius:7px;background:#191a1c;color:#b7bbc2;font-size:22px;cursor:pointer";
+        plus.style.cssText = `width:${tileWidth};aspect-ratio:1 / 1;flex:0 0 ${tileWidth};border:1px dashed #62656b;border-radius:7px;background:#191a1c;color:#b7bbc2;font-size:22px;cursor:pointer`;
         plus.onmouseenter = () => { plus.style.color = "#08b88a"; plus.style.borderColor = "#08b88a"; };
         plus.onmouseleave = () => { plus.style.color = "#b7bbc2"; plus.style.borderColor = "#62656b"; };
         plus.onclick = () => { replaceIndex = null; picker.multiple = true; picker.click(); }; strip.append(plus);
@@ -918,20 +1012,41 @@ app.registerExtension({
       hint.textContent = t("imageCount", { count: items.length, max: MAX_IMAGES })
         + (items.length ? t("enabledCount", { on: items.filter((item) => item.enabled !== false).length }) : "");
     }
+    function maskInputConnected(slotNumber) {
+      const inputs = node.inputs || [];
+      const index = inputs.findIndex((input) => input.name === `mask${slotNumber}`);
+      return index >= 0 && inputConnected(index);
+    }
+    function externalSlots() {
+      // 已连接的输入图像按序号排在本机图片之后，成为新的图像位。
+      const inputs = node.inputs || [];
+      const slots = [];
+      for (let index = 1; index <= 6; index += 1) {
+        const imageSlot = inputs.findIndex((input) => input.name === `image${index}`);
+        if (imageSlot < 0 || !inputConnected(imageSlot)) continue;
+        slots.push({ index });
+      }
+      return slots;
+    }
     function outputSpecs() {
       // 端口顺序与后端一致：宽高提示词 → 图像 1..N → 遮罩（按图片顺序只列已开启的）。
       // 遮罩只往末尾追加，图像端口索引不会变，已有连线不受影响。
-      const items = controls.enable_images?.value ? read() : [];
+      // 输入图像是本机图片的补充：本机 2 张 + 输入 1 张 → 那个输入就是图像 3。
+      // 遮罩按位号配对：遮罩输入 N 接上才输出「遮罩 N」，本机图片同样适用。
+      const imagesOn = Boolean(controls.enable_images?.value);
+      const localItems = imagesOn ? read() : [];
+      const localMasks = localItems.map((item) => Boolean(item.mask)).concat(externalSlots().map(() => false));
+      const slots = localMasks.map((localMask, index) => ({ mask: localMask || maskInputConnected(index + 1) }));
       const specs = [
-        { name: "宽度", type: "INT" },
-        { name: "高度", type: "INT" },
-        { name: "提示词", type: "STRING" },
+        { name: t("outWidth"), type: "INT" },
+        { name: t("outHeight"), type: "INT" },
+        { name: t("outPrompt"), type: "STRING" },
       ];
-      for (let index = 0; index < items.length; index += 1) {
-        specs.push({ name: `图像 ${index + 1}`, type: "IMAGE" });
+      for (let index = 0; index < slots.length; index += 1) {
+        specs.push({ name: t("outImage", { n: index + 1 }), type: "IMAGE" });
       }
-      for (const [index, item] of items.entries()) {
-        if (item.mask) specs.push({ name: `遮罩 ${index + 1}`, type: "MASK" });
+      for (const [index, slot] of slots.entries()) {
+        if (slot.mask) specs.push({ name: t("outMask", { n: index + 1 }), type: "MASK" });
       }
       return specs;
     }
@@ -954,6 +1069,11 @@ app.registerExtension({
         if (output.name !== spec.name) output.name = spec.name;
         if (output.type !== spec.type) output.type = spec.type;
       });
+      const externals = externalSlots();
+      inputImageHint.style.display = externals.length ? "block" : "none";
+      inputImageHint.textContent = externals.length
+        ? t("inputImageHint", { count: externals.length, start: (controls.enable_images?.value ? read().length : 0) + 1 })
+        : "";
       resizeToFit();
     }
 
@@ -1002,6 +1122,8 @@ app.registerExtension({
       render();
       updateCustomResolutionControls();
       if (mentionMenu.style.display === "block") showMentionMenu();
+      syncInputs();
+      syncPorts();
       resizeToFit();
       app.graph.setDirtyCanvas(true, true);
     }
@@ -1009,6 +1131,8 @@ app.registerExtension({
     toggleControl("enable_prompt", "promptToggle", promptEditor);
     toggleControl("enable_images", "images", imageSection);
     toggleControl("enable_resolution", "resolution", sizeSection);
+    socketToggle("enable_inputs", "inputSockets");
+    socketToggle("enable_masks", "maskSockets");
     imageSection.append(strip, hint);
     const snapWrap = selectFor("image_snap_multiple", "imageSnapMultiple", imageSettings);
     selectFor("image_max_edge", "imageMaxEdge", maxEdgeChoices);
@@ -1046,7 +1170,7 @@ app.registerExtension({
     sizeSection.append(modeRow, customResolution, image1Resolution);
     updateCustomResolutionControls();
     renderPrompt(prompt?.value || "");
-    root.append(promptStyle, promptEditor, toggles, imageSection, sizeSection);
+    root.append(promptStyle, promptEditor, toggles, inputImageHint, imageSection, sizeSection);
     picker.onchange = async () => {
       try {
         const files = [...(picker.files || [])];
@@ -1147,6 +1271,13 @@ app.registerExtension({
       if (!userResizing) setTimeout(resizeToFit, 0);
       return result;
     };
+    const originalConnectionsChange = node.onConnectionsChange;
+    node.onConnectionsChange = function (type, index, connected, linkInfo, ioSlot) {
+      const result = originalConnectionsChange?.apply(this, arguments);
+      // 图像输入口接上 / 断开时要重算输出端口：接入时图像 1 由输入顶替。
+      if (type === (globalThis.LiteGraph?.INPUT ?? 1)) setTimeout(() => { syncPorts(); resizeToFit(); app.graph.setDirtyCanvas(true, true); }, 0);
+      return result;
+    };
     const originalSerialize = node.onSerialize;
     node.onSerialize = function (data) {
       const result = originalSerialize?.apply(this, arguments);
@@ -1173,10 +1304,10 @@ app.registerExtension({
         }
         renderPrompt(prompt?.value || ""); render();
         syncToggleState(); syncValueState(); syncCheckboxState();
-        syncPorts(); updateResolutionMode(); resizeToFit();
+        syncInputs(); syncPorts(); updateResolutionMode(); resizeToFit();
       }, 0);
       return result;
     };
-    render(); updateResolutionMode(); syncPorts(); resizeToFit();
+    render(); updateResolutionMode(); syncInputs(); syncPorts(); resizeToFit();
   },
 });

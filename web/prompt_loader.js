@@ -1,6 +1,6 @@
 import { api } from "/scripts/api.js";
 import { app } from "/scripts/app.js";
-import { openPromptAssets } from "./prompt_assets.mjs?v=20261214-group-caret";
+import { openPromptAssets } from "./prompt_assets.mjs?v=20261217-i18n";
 
 const NODE_NAME = "LiyuePromptLoader";
 const ACCEPT = ".png,.webp,.jpg,.jpeg,.gif,.avif,.mp4,.mov,.mkv,.webm,.avi,.m4v,.json,image/*,video/*,application/json";

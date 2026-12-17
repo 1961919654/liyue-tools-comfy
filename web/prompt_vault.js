@@ -4,6 +4,13 @@ import { api } from "../../scripts/api.js";
 const NODE_NAMES = new Set(["LiyueGalleryLoadImage"]);
 const PAGE_SIZE = 60;
 
+// 中英文案：节点控件在创建时取一次，面板每次打开时重新取。
+function isEnglishUi() {
+  const locale = app.ui?.settings?.getSettingValue?.("Comfy.Locale") ?? navigator.language ?? "en";
+  return !String(locale).toLowerCase().startsWith("zh");
+}
+const tr = (zh, en) => (isEnglishUi() ? en : zh);
+
 const STYLE = `
 .pv-mask {
   position: fixed; inset: 0; z-index: 100000;
@@ -279,7 +286,7 @@ async function copyToClipboard(text) {
 function makeCopyButton(getText) {
   const button = el("button", "pv-copy-btn");
   button.type = "button";
-  button.title = "复制";
+  button.title = tr("复制", "Copy");
   button.disabled = true;
   button.innerHTML = ICON_COPY;
   button.addEventListener("click", async (event) => {
@@ -288,10 +295,10 @@ function makeCopyButton(getText) {
     if (!text) return;
     await copyToClipboard(text);
     button.innerHTML = ICON_DONE;
-    button.title = "已复制";
+    button.title = tr("已复制", "Copied");
     setTimeout(() => {
       button.innerHTML = ICON_COPY;
-      button.title = "复制";
+      button.title = tr("复制", "Copy");
     }, 1200);
   });
   return button;
@@ -361,7 +368,7 @@ async function copyImageToClipboard(url) {
     const png = blob.type === "image/png" ? blob : await blobToPng(blob);
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   } catch (error) {
-    alert(`复制图像失败：${error?.message || error}`);
+    alert(tr(`复制图像失败：${error?.message || error}`, `Copy image failed: ${error?.message || error}`));
   }
 }
 
@@ -373,7 +380,7 @@ async function blobToPng(blob) {
   canvas.getContext("2d").drawImage(bitmap, 0, 0);
   bitmap.close?.();
   return await new Promise((resolve, reject) => {
-    canvas.toBlob(result => (result ? resolve(result) : reject(new Error("图像编码失败"))), "image/png");
+    canvas.toBlob(result => (result ? resolve(result) : reject(new Error(tr("图像编码失败", "Image encoding failed")))), "image/png");
   });
 }
 
@@ -399,11 +406,11 @@ function openImageMenu(event, path, node) {
     menu.append(button);
   };
   const fileUrl = imageUrl(`/prompt_vault/file?path=${encodeURIComponent(path)}`);
-  item("打开图像", () => { window.open(fileUrl, "_blank", "noopener"); });
-  item("复制图像", () => copyImageToClipboard(fileUrl));
-  item("保存图像", () => saveImageFile(fileUrl, baseName(path)));
+  item(tr("打开图像", "Open Image"), () => { window.open(fileUrl, "_blank", "noopener"); });
+  item(tr("复制图像", "Copy Image"), () => copyImageToClipboard(fileUrl));
+  item(tr("保存图像", "Save Image"), () => saveImageFile(fileUrl, baseName(path)));
   menu.append(el("div", "pv-img-menu-sep"));
-  item("查看元数据", () => showImageMetadata(path));
+  item(tr("查看元数据", "View Metadata"), () => showImageMetadata(path));
 
   // 同时把节点自身的扩展菜单项（BLUEBOX / SAM 等插件注入的）合并进来
   try {
@@ -412,7 +419,7 @@ function openImageMenu(event, path, node) {
     for (const option of extras) {
       const label = typeof option?.content === "string" ? option.content : "";
       if (!label || typeof option.callback !== "function") continue;
-      if (/(打开图像|复制图像|保存图像|查看元数据)/.test(label)) continue;
+      if (/(打开图像|复制图像|保存图像|查看元数据|Open Image|Copy Image|Save Image|View Metadata)/.test(label)) continue;
       item(label, () => option.callback(null, []));
     }
   } catch (error) {
@@ -445,12 +452,12 @@ async function showImageMetadata(path) {
   const mask = el("div", "pv-meta-mask");
   const dialog = el("div", "pv-meta-dialog");
   const head = el("div", "pv-meta-head");
-  head.append(el("h3", null, "图像元数据"));
+  head.append(el("h3", null, tr("图像元数据", "Image metadata")));
   const closeButton = el("button", "pv-close", "×");
   closeButton.type = "button";
   head.append(closeButton);
   const body = el("div", "pv-meta-body");
-  body.append(el("div", "pv-meta-label", "正在读取…"));
+  body.append(el("div", "pv-meta-label", tr("正在读取…", "Loading…")));
   dialog.append(head, body);
   mask.append(dialog);
   document.body.append(mask);
@@ -472,7 +479,7 @@ async function showImageMetadata(path) {
   try {
     const response = await api.fetchApi(`/prompt_vault/prompt?path=${encodeURIComponent(path)}`);
     const info = await response.json();
-    if (!response.ok) throw new Error(info.error || "读取失败");
+    if (!response.ok) throw new Error(info.error || tr("读取失败", "Read failed"));
     body.replaceChildren();
 
     const facts = el("div", "pv-meta-facts");
@@ -480,27 +487,27 @@ async function showImageMetadata(path) {
       if (value === undefined || value === null || value === "") return;
       facts.append(el("span", "pv-meta-label", label), el("span", null, String(value)));
     };
-    addFact("文件", baseName(path));
-    addFact("模型", info.checkpoint);
-    addFact("种子", info.seed);
-    addFact("来源", info.source);
+    addFact(tr("文件", "File"), baseName(path));
+    addFact(tr("模型", "Model"), info.checkpoint);
+    addFact(tr("种子", "Seed"), info.seed);
+    addFact(tr("来源", "Source"), info.source);
     if (facts.childElementCount) body.append(facts);
 
     const addText = (label, text) => {
       const section = el("div", "pv-meta-section");
       section.append(el("div", "pv-meta-label", label));
-      section.append(el("div", "pv-meta-text", String(text || "").trim() || "无"));
+      section.append(el("div", "pv-meta-text", String(text || "").trim() || tr("无", "None")));
       body.append(section);
     };
-    addText("正向提示词", info.positive);
-    addText("负向提示词", info.negative);
+    addText(tr("正向提示词", "Positive prompt"), info.positive);
+    addText(tr("负向提示词", "Negative prompt"), info.negative);
     const loras = Array.isArray(info.loras) ? info.loras : [];
     addText("LoRA", loras.map(lora => {
       const strength = Number(lora.strength_model ?? 1);
       return `${lora.name}  ${Number.isFinite(strength) ? strength.toFixed(2) : "1.00"}`;
     }).join("\n"));
   } catch (error) {
-    body.replaceChildren(el("div", "pv-meta-text", `读取元数据失败：${error?.message || error}`));
+    body.replaceChildren(el("div", "pv-meta-text", tr(`读取元数据失败：${error?.message || error}`, `Failed to read metadata: ${error?.message || error}`)));
   }
 }
 
@@ -638,7 +645,7 @@ function installNode(node) {
     }
   }
 
-  const button = node.addWidget("button", "打开图库面板", null, () => openPanel(node, pathWidget), { serialize: false });
+  const button = node.addWidget("button", tr("打开图库面板", "Open gallery panel"), null, () => openPanel(node, pathWidget), { serialize: false });
   button.serialize = false;
 
   // 换图时清掉上一张图画的遮罩，避免遮罩与图片尺寸/内容对不上
@@ -705,19 +712,19 @@ function installNode(node) {
     try {
       const response = await api.fetchApi("/upload/image", { method: "POST", body: form });
       if (!response.ok) {
-        alert("图片上传失败");
+        alert(tr("图片上传失败", "Image upload failed"));
         return;
       }
       data = await response.json();
     } catch (error) {
-      alert(`图片上传失败：${error}`);
+      alert(tr(`图片上传失败：${error}`, `Image upload failed: ${error}`));
       return;
     }
     try {
       const resolved = await api.fetchApi(`/prompt_vault/stage_path?name=${encodeURIComponent(data.name)}`);
       const info = await resolved.json();
       if (!resolved.ok || !info.path) {
-        alert(info.error || "获取图片路径失败");
+        alert(info.error || tr("获取图片路径失败", "Failed to resolve the image path"));
         return;
       }
       pathWidget.value = info.path;
@@ -730,7 +737,7 @@ function installNode(node) {
       node.__pvUpdatePreview?.(info.path);
       node.setDirtyCanvas(true, true);
     } catch (error) {
-      alert(`获取图片路径失败：${error}`);
+      alert(tr(`获取图片路径失败：${error}`, `Failed to resolve the image path: ${error}`));
     }
   }
 
@@ -760,11 +767,11 @@ function ensurePanel() {
   const dialog = el("div", "pv-dialog");
 
   const head = el("div", "pv-head");
-  head.append(el("h3", null, "漓月 · 图库"));
+  head.append(el("h3", null, tr("漓月 · 图库", "Liyue · Gallery")));
   const closeButton = el("button", "pv-close", "×");
-  closeButton.title = "关闭";
+  closeButton.title = tr("关闭", "Close");
   const fullscreenButton = el("button", "pv-close", "⛶");
-  fullscreenButton.title = "网页全屏";
+  fullscreenButton.title = tr("网页全屏", "Fullscreen");
   const headActions = el("div", "pv-head-actions");
   headActions.append(fullscreenButton, closeButton);
   head.append(headActions);
@@ -773,12 +780,12 @@ function ensurePanel() {
 
   const tree = el("aside", "pv-tree");
   const treeHead = el("div", "pv-tree-head");
-  treeHead.append(el("div", "pv-tree-title", "文件夹"));
+  treeHead.append(el("div", "pv-tree-title", tr("文件夹", "Folders")));
   const treeActions = el("div", "pv-tree-actions");
   const addSourceButton = el("button", "pv-tree-add", "＋");
-  addSourceButton.title = "添加图库文件夹";
+  addSourceButton.title = tr("添加图库文件夹", "Add gallery folder");
   const refreshTreeButton = el("button", "pv-tree-add", "↻");
-  refreshTreeButton.title = "刷新文件夹";
+  refreshTreeButton.title = tr("刷新文件夹", "Refresh folders");
   treeActions.append(addSourceButton, refreshTreeButton);
   treeHead.append(treeActions);
   tree.append(treeHead);
@@ -788,14 +795,15 @@ function ensurePanel() {
   const bottomBar = el("div", "pv-bottom");
   const searchInput = el("input", "pv-search");
   searchInput.type = "search";
-  searchInput.placeholder = "搜索文件名…";
+  searchInput.placeholder = tr("搜索文件名…", "Search file name…");
   const countLabel = el("span", "pv-count", "0 / 0");
   const viewButton = el("button", "pv-btn pv-view-toggle");
   viewButton.type = "button";
   const sortSelect = el("select", "pv-sort");
-  sortSelect.title = "排序方式";
+  sortSelect.title = tr("排序方式", "Sort by");
   for (const [value, label] of [
-    ["date", "修改日期"], ["name", "文件名"], ["size", "文件大小"], ["resolution", "分辨率"],
+    ["date", tr("修改日期", "Modified")], ["name", tr("文件名", "Name")],
+    ["size", tr("文件大小", "File size")], ["resolution", tr("分辨率", "Resolution")],
   ]) {
     const option = el("option", null, label);
     option.value = value;
@@ -803,11 +811,11 @@ function ensurePanel() {
   }
   const orderButton = el("button", "pv-btn pv-order-toggle");
   orderButton.type = "button";
-  const deleteButton = el("button", "pv-btn pv-btn-danger", "删除");
-  deleteButton.title = "删除选中的图片（Ctrl 多选 / Shift 连选）";
+  const deleteButton = el("button", "pv-btn pv-btn-danger", tr("删除", "Delete"));
+  deleteButton.title = tr("删除选中的图片（Ctrl 多选 / Shift 连选）", "Delete selected images (Ctrl multi-select / Shift range)");
   deleteButton.disabled = true;
   const refreshButton = el("button", "pv-btn", "↻");
-  refreshButton.title = "刷新图库";
+  refreshButton.title = tr("刷新图库", "Refresh gallery");
   bottomBar.append(searchInput, viewButton, sortSelect, orderButton,
     countLabel, deleteButton, refreshButton);
   main.append(masonry, bottomBar);
@@ -826,26 +834,26 @@ function ensurePanel() {
   const promptBlocks = el("div", "pv-prompt-blocks");
   const positiveBlock = el("div", "pv-prompt-block is-positive");
   const positiveHead = el("div", "pv-prompt-head");
-  positiveHead.append(el("div", "pv-label", "正向提示词"), positiveCopyButton);
+  positiveHead.append(el("div", "pv-label", tr("正向提示词", "Positive prompt")), positiveCopyButton);
   positiveBlock.append(positiveHead);
-  const positiveBox = el("div", "pv-prompt-box is-empty", "选择中间图片后显示正向提示词。");
+  const positiveBox = el("div", "pv-prompt-box is-empty", tr("选择中间图片后显示正向提示词。", "Select an image in the middle to show its positive prompt."));
   positiveBlock.append(positiveBox);
   const negativeBlock = el("div", "pv-prompt-block is-negative");
   const negativeHead = el("div", "pv-prompt-head");
-  negativeHead.append(el("div", "pv-label", "负向提示词"), negativeCopyButton);
+  negativeHead.append(el("div", "pv-label", tr("负向提示词", "Negative prompt")), negativeCopyButton);
   negativeBlock.append(negativeHead);
-  const negativeBox = el("div", "pv-prompt-box is-empty", "这张图没有负向提示词。");
+  const negativeBox = el("div", "pv-prompt-box is-empty", tr("这张图没有负向提示词。", "This image has no negative prompt."));
   negativeBlock.append(negativeBox);
   promptBlocks.append(positiveBlock, negativeBlock);
   side.append(promptBlocks);
 
   side.append(el("div", "pv-label", "LoRA"));
-  const loraBox = el("div", "pv-loras is-empty", "选择图片后显示所用 LoRA。");
+  const loraBox = el("div", "pv-loras is-empty", tr("选择图片后显示所用 LoRA。", "Select an image to show its LoRAs."));
   side.append(loraBox);
 
   const footer = el("div", "pv-footer");
-  const selectedLabel = el("span", "pv-selected", "未选择图片");
-  const confirmButton = el("button", "pv-confirm", "使用这张图");
+  const selectedLabel = el("span", "pv-selected", tr("未选择图片", "No image selected"));
+  const confirmButton = el("button", "pv-confirm", tr("使用这张图", "Use this image"));
   confirmButton.disabled = true;
   footer.append(selectedLabel, confirmButton);
   side.append(footer);
@@ -863,7 +871,7 @@ function ensurePanel() {
   const resizeE = el("div", "pv-resize pv-resize-e");
   const resizeS = el("div", "pv-resize pv-resize-s");
   const resizeSE = el("div", "pv-resize pv-resize-se");
-  resizeSE.title = "拖动调整面板大小";
+  resizeSE.title = tr("拖动调整面板大小", "Drag to resize the panel");
   dialog.append(resizeE, resizeS, resizeSE);
 
   function saveSize() {
@@ -936,6 +944,7 @@ function ensurePanel() {
   };
   const panel = {
     mask, state, selectedPath: "", sources: [], expanded: new Set([""]), items: [],
+    lang: isEnglishUi() ? "en" : "zh",
   };
   let searchTimer = 0;
 
@@ -964,12 +973,12 @@ function ensurePanel() {
     const grid = state.view === "grid";
     masonry.classList.toggle("is-grid", grid);
     viewButton.innerHTML = grid ? ICON_MASONRY : ICON_GRID;
-    viewButton.title = grid ? "切换为瀑布流视图" : "切换为平铺视图";
+    viewButton.title = grid ? tr("切换为瀑布流视图", "Switch to masonry view") : tr("切换为平铺视图", "Switch to grid view");
     sortSelect.value = state.sort;
     orderButton.textContent = state.order === "asc" ? "↑" : "↓";
     orderButton.title = state.order === "asc"
-      ? "当前升序，点击切换为降序"
-      : "当前降序，点击切换为升序";
+      ? tr("当前升序，点击切换为降序", "Ascending; click to switch to descending")
+      : tr("当前降序，点击切换为升序", "Descending; click to switch to ascending");
   }
 
   applyView();
@@ -981,7 +990,7 @@ function ensurePanel() {
   }
 
   function refreshFooter() {
-    selectedLabel.textContent = panel.selectedPath ? baseName(panel.selectedPath) : "未选择图片";
+    selectedLabel.textContent = panel.selectedPath ? baseName(panel.selectedPath) : tr("未选择图片", "No image selected");
     selectedLabel.title = panel.selectedPath || "";
     confirmButton.disabled = !panel.selectedPath;
   }
@@ -992,7 +1001,9 @@ function ensurePanel() {
       cell.classList.toggle("is-selected", state.selected.has(cell.dataset.path));
     }
     deleteButton.disabled = state.selected.size === 0;
-    deleteButton.textContent = state.selected.size ? `删除 (${state.selected.size})` : "删除";
+    deleteButton.textContent = state.selected.size
+      ? tr(`删除 (${state.selected.size})`, `Delete (${state.selected.size})`)
+      : tr("删除", "Delete");
   }
 
   // 连选按「从左往右」的加载顺序（panel.items）取区间，瀑布流不会再选成竖列
@@ -1016,16 +1027,16 @@ function ensurePanel() {
     const negative = String(info.negative || "").trim();
     currentPositive = positive;
     currentNegative = negative;
-    positiveBox.textContent = positive || "这张图没有正向提示词。";
+    positiveBox.textContent = positive || tr("这张图没有正向提示词。", "This image has no positive prompt.");
     positiveBox.classList.toggle("is-empty", !positive);
     positiveCopyButton.disabled = !positive;
-    negativeBox.textContent = negative || "这张图没有负向提示词。";
+    negativeBox.textContent = negative || tr("这张图没有负向提示词。", "This image has no negative prompt.");
     negativeBox.classList.toggle("is-empty", !negative);
     negativeCopyButton.disabled = !negative;
 
     loraBox.innerHTML = "";
     if (!loras.length) {
-      loraBox.append(el("div", null, "这张图没有 LoRA 信息。"));
+      loraBox.append(el("div", null, tr("这张图没有 LoRA 信息。", "This image has no LoRA info.")));
       loraBox.classList.add("is-empty");
     } else {
       loraBox.classList.remove("is-empty");
@@ -1050,12 +1061,12 @@ function ensurePanel() {
       const data = await response.json();
       if (token !== promptToken) return;
       if (!response.ok) {
-        positiveBox.textContent = data.error || "读取提示词失败";
+        positiveBox.textContent = data.error || tr("读取提示词失败", "Failed to read the prompt");
         positiveBox.classList.add("is-empty");
         negativeBox.textContent = "—";
         negativeBox.classList.add("is-empty");
         loraBox.innerHTML = "";
-        loraBox.append(el("div", null, data.error || "读取失败"));
+        loraBox.append(el("div", null, data.error || tr("读取失败", "Read failed")));
         loraBox.classList.add("is-empty");
         return;
       }
@@ -1160,14 +1171,14 @@ function ensurePanel() {
         cover.append(image);
       }
     } else {
-      cover.append(el("div", "pv-folder-empty", "空文件夹"));
+      cover.append(el("div", "pv-folder-empty", tr("空文件夹", "Empty folder")));
     }
     card.append(cover);
 
     const meta = el("div", "pv-card-meta");
     meta.append(el("div", "pv-card-name", folder.name));
     const count = folderCount(folder.path);
-    if (count !== null) meta.append(el("div", null, `${count} 项`));
+    if (count !== null) meta.append(el("div", null, tr(`${count} 项`, `${count} items`)));
     card.append(meta);
 
     card.addEventListener("click", () => enterFolder(folder.path));
@@ -1278,7 +1289,7 @@ function ensurePanel() {
       row.append(el("span", "pv-tree-name", node.name));
       row.append(el("span", "pv-tree-count", String(node.count ?? 0)));
       const addItem = el("span", "pv-tree-add-item", "＋");
-      addItem.title = "导入图片到这个文件夹";
+      addItem.title = tr("导入图片到这个文件夹", "Import images into this folder");
       addItem.addEventListener("click", event => {
         event.stopPropagation();
         importTo(joinPath(source.path, node.path));
@@ -1305,7 +1316,7 @@ function ensurePanel() {
     tree.innerHTML = "";
     tree.append(treeHead);
     if (!sources.length) {
-      tree.append(el("div", "pv-tree-empty", "还没有图库"));
+      tree.append(el("div", "pv-tree-empty", tr("还没有图库", "No gallery yet")));
       return;
     }
     for (const source of sources) {
@@ -1321,7 +1332,7 @@ function ensurePanel() {
       row.append(el("span", "pv-tree-count", String(source.total ?? 0)));
       if (source.removable) {
         const remove = el("span", "pv-tree-del", "−");
-        remove.title = "移除这个图库";
+        remove.title = tr("移除这个图库", "Remove this gallery");
         remove.addEventListener("click", event => {
           event.stopPropagation();
           void removeSource(source);
@@ -1329,7 +1340,7 @@ function ensurePanel() {
         row.append(remove);
       }
       const addItem = el("span", "pv-tree-add-item", "＋");
-      addItem.title = "导入图片到这个图库";
+      addItem.title = tr("导入图片到这个图库", "Import images into this gallery");
       addItem.addEventListener("click", event => {
         event.stopPropagation();
         importTo(source.path);
@@ -1375,12 +1386,12 @@ function ensurePanel() {
 
   async function removeSource(source) {
     if (!source.removable) return;
-    if (!window.confirm(`从图库列表移除「${source.name}」？（不会删除文件夹里的图片）`)) return;
+    if (!window.confirm(tr(`从图库列表移除「${source.name}」？（不会删除文件夹里的图片）`, `Remove "${source.name}" from the gallery list? (Images in the folder are kept)`))) return;
     try {
       const response = await api.fetchApi(`/prompt_vault/source_remove?id=${encodeURIComponent(source.id)}`);
       const data = await response.json();
       if (!response.ok) {
-        alert(data.error || "移除失败");
+        alert(data.error || tr("移除失败", "Remove failed"));
         return;
       }
       if (state.source === source.id) {
@@ -1390,7 +1401,7 @@ function ensurePanel() {
       await loadForest();
       await loadItems(true);
     } catch (error) {
-      alert(`移除失败：${error}`);
+      alert(tr(`移除失败：${error}`, `Remove failed: ${error}`));
     }
   }
 
@@ -1414,7 +1425,7 @@ function ensurePanel() {
       const response = await api.fetchApi(url);
       const data = await response.json();
       if (!response.ok) {
-        showEmpty(data.error || "图库加载失败");
+        showEmpty(data.error || tr("图库加载失败", "Failed to load the gallery"));
         countLabel.textContent = "0 / 0";
         return;
       }
@@ -1426,7 +1437,7 @@ function ensurePanel() {
         for (const folder of folders) appendFolderCard(folder);
       }
       if (reset && !items.length && !folders.length) {
-        showEmpty("这个文件夹还没有图片。");
+        showEmpty(tr("这个文件夹还没有图片。", "This folder has no images yet."));
       }
       for (const item of items) {
         panel.items.push(item);
@@ -1439,7 +1450,7 @@ function ensurePanel() {
         setTimeout(() => void loadItems(false), 0);
       }
     } catch (error) {
-      showEmpty(`加载失败：${error}`);
+      showEmpty(tr(`加载失败：${error}`, `Load failed: ${error}`));
     } finally {
       state.busy = false;
     }
@@ -1461,7 +1472,7 @@ function ensurePanel() {
       form.append("subfolder", "prompt_vault");
       const response = await api.fetchApi("/upload/image", { method: "POST", body: form });
       if (!response.ok) {
-        alert(`导入 ${file.name} 失败`);
+        alert(tr(`导入 ${file.name} 失败`, `Failed to import ${file.name}`));
         continue;
       }
       const data = await response.json();
@@ -1471,7 +1482,7 @@ function ensurePanel() {
         );
         if (!moved.ok) {
           const payload = await moved.json().catch(() => ({}));
-          alert(payload.error || `导入 ${file.name} 到目标文件夹失败`);
+          alert(payload.error || tr(`导入 ${file.name} 到目标文件夹失败`, `Failed to import ${file.name} into the target folder`));
         }
       }
     }
@@ -1511,7 +1522,7 @@ function ensurePanel() {
   closeButton.addEventListener("click", closePanel);
   fullscreenButton.addEventListener("click", () => {
     const full = dialog.classList.toggle("is-full");
-    fullscreenButton.title = full ? "退出全屏" : "网页全屏";
+    fullscreenButton.title = full ? tr("退出全屏", "Exit fullscreen") : tr("网页全屏", "Fullscreen");
     fullscreenButton.textContent = full ? "⤡" : "⛶";
   });
   mask.addEventListener("mousedown", event => {
@@ -1581,7 +1592,8 @@ function ensurePanel() {
       const directories = entries.filter(entry => entry.isDirectory);
       if (directories.length === 1 && entries.length === 1) {
         const folder = (window.prompt(
-          `浏览器无法读取拖入文件夹「${directories[0].name}」的完整路径。请粘贴该文件夹的绝对路径（仅引用，不复制）：`,
+          tr(`浏览器无法读取拖入文件夹「${directories[0].name}」的完整路径。请粘贴该文件夹的绝对路径（仅引用，不复制）：`,
+            `The browser cannot read the full path of "${directories[0].name}". Paste the absolute path of the folder (referenced only, not copied):`),
           ""
         ) || "").trim();
         if (folder) await addSource(folder);
@@ -1681,7 +1693,7 @@ function ensurePanel() {
       const response = await api.fetchApi(`/prompt_vault/source_add?path=${encodeURIComponent(folder)}`);
       const data = await response.json();
       if (!response.ok) {
-        alert(data.error || "添加图库失败");
+        alert(data.error || tr("添加图库失败", "Failed to add the gallery"));
         return;
       }
       state.source = data.source?.id || state.source;
@@ -1690,19 +1702,19 @@ function ensurePanel() {
       await loadForest();
       await loadItems(true);
     } catch (error) {
-      alert(`添加图库失败：${error}`);
+      alert(tr(`添加图库失败：${error}`, `Failed to add the gallery: ${error}`));
     }
   }
 
   addSourceButton.addEventListener("click", async () => {
-    const folder = (window.prompt("请粘贴图库文件夹的绝对路径（仅引用，不复制）：", "") || "").trim();
+    const folder = (window.prompt(tr("请粘贴图库文件夹的绝对路径（仅引用，不复制）：", "Paste the absolute path of the gallery folder (referenced only, not copied):"), "") || "").trim();
     if (folder) await addSource(folder);
   });
 
   async function deleteSelected() {
     const paths = [...state.selected];
     if (!paths.length) return;
-    if (!window.confirm(`删除选中的 ${paths.length} 张图片？同名 txt/json 会一起删除，无法恢复。`)) return;
+    if (!window.confirm(tr(`删除选中的 ${paths.length} 张图片？同名 txt/json 会一起删除，无法恢复。`, `Delete the ${paths.length} selected image(s)? Same-name txt/json files are removed too and cannot be recovered.`))) return;
 
     deleteButton.disabled = true;
     let failed = 0;
@@ -1722,7 +1734,7 @@ function ensurePanel() {
     }
     state.selected.clear();
     state.lastIndex = -1;
-    if (failed) alert(`有 ${failed} 张删除失败`);
+    if (failed) alert(tr(`有 ${failed} 张删除失败`, `${failed} image(s) failed to delete`));
     await loadForest();
     await loadItems(true);
   }
@@ -1741,6 +1753,11 @@ function ensurePanel() {
 }
 
 function openPanel(node, pathWidget) {
+  // 语言切换后重建成新面板，否则单例面板里的文案还是旧语言。
+  if (PANEL && PANEL.lang !== (isEnglishUi() ? "en" : "zh")) {
+    PANEL.mask.remove();
+    PANEL = null;
+  }
   const panel = ensurePanel();
   CURRENT = { node, pathWidget };
   panel.selectedPath = String(pathWidget.value || "");

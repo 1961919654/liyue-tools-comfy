@@ -1,0 +1,148 @@
+{
+  "LiyueMediaLoader": {
+    "display_name": "H3 Image Loader",
+    "description": "Import up to ten local images and append up to six workflow images (with optional masks). Outputs width, height, prompt, images and optional masks; supports aspect ratio / edge / megapixel / custom size.",
+    "inputs": {
+      "image1": { "name": "Image In 1", "tooltip": "Workflow image appended after the local images." },
+      "image2": { "name": "Image In 2", "tooltip": "Workflow image appended after the local images." },
+      "image3": { "name": "Image In 3", "tooltip": "Workflow image appended after the local images." },
+      "image4": { "name": "Image In 4", "tooltip": "Workflow image appended after the local images." },
+      "image5": { "name": "Image In 5", "tooltip": "Workflow image appended after the local images." },
+      "image6": { "name": "Image In 6", "tooltip": "Workflow image appended after the local images." },
+      "mask1": { "name": "Mask In 1", "tooltip": "Mask for output slot 1; connected only then is Mask 1 exposed." },
+      "mask2": { "name": "Mask In 2", "tooltip": "Mask for output slot 2; connected only then is Mask 2 exposed." },
+      "mask3": { "name": "Mask In 3", "tooltip": "Mask for output slot 3; connected only then is Mask 3 exposed." },
+      "mask4": { "name": "Mask In 4", "tooltip": "Mask for output slot 4; connected only then is Mask 4 exposed." },
+      "mask5": { "name": "Mask In 5", "tooltip": "Mask for output slot 5; connected only then is Mask 5 exposed." },
+      "mask6": { "name": "Mask In 6", "tooltip": "Mask for output slot 6; connected only then is Mask 6 exposed." }
+    },
+    "outputs": {
+      "0": { "name": "Width" },
+      "1": { "name": "Height" },
+      "2": { "name": "Prompt" },
+      "3": { "name": "Image 1" },
+      "4": { "name": "Image 2" },
+      "5": { "name": "Image 3" },
+      "6": { "name": "Image 4" },
+      "7": { "name": "Image 5" },
+      "8": { "name": "Image 6" },
+      "9": { "name": "Image 7" },
+      "10": { "name": "Image 8" },
+      "11": { "name": "Image 9" },
+      "12": { "name": "Image 10" },
+      "13": { "name": "Image 11" },
+      "14": { "name": "Image 12" },
+      "15": { "name": "Image 13" },
+      "16": { "name": "Image 14" },
+      "17": { "name": "Image 15" },
+      "18": { "name": "Image 16" },
+      "19": { "name": "Mask 1" },
+      "20": { "name": "Mask 2" },
+      "21": { "name": "Mask 3" },
+      "22": { "name": "Mask 4" },
+      "23": { "name": "Mask 5" },
+      "24": { "name": "Mask 6" },
+      "25": { "name": "Mask 7" },
+      "26": { "name": "Mask 8" },
+      "27": { "name": "Mask 9" },
+      "28": { "name": "Mask 10" },
+      "29": { "name": "Mask 11" },
+      "30": { "name": "Mask 12" },
+      "31": { "name": "Mask 13" },
+      "32": { "name": "Mask 14" },
+      "33": { "name": "Mask 15" },
+      "34": { "name": "Mask 16" }
+    }
+  },
+  "LiyuePromptLoader": {
+    "display_name": "Prompt Load",
+    "description": "Load a prompt from an image, video or workflow JSON, or edit it directly, or pick one from the prompt assets.",
+    "inputs": {
+      "prompt": {
+        "name": "prompt",
+        "tooltip": "Edit directly, or drop a workflow image, video, or JSON file onto the node to import its prompt."
+      }
+    },
+    "outputs": {
+      "0": { "name": "prompt" }
+    }
+  },
+  "LiyueLoraPanel": {
+    "display_name": "Liyue LoRA Panel",
+    "description": "Pick LoRAs from models/loras, adjust model and clip strength, manage groups and recipes, and show trigger words.",
+    "inputs": {
+      "model": { "name": "model" },
+      "clip": { "name": "clip" },
+      "skip_missing": { "name": "skip missing", "tooltip": "When off, a missing LoRA raises an error." }
+    },
+    "outputs": {
+      "0": { "name": "Model" },
+      "1": { "name": "CLIP" },
+      "2": { "name": "Triggers" },
+      "3": { "name": "LoRA Tags" }
+    }
+  },
+  "LiyueTriggerToggle": {
+    "display_name": "Trigger Toggle",
+    "description": "Filter trigger words by checkbox and output the enabled ones; accepts the Triggers output of the Liyue LoRA Panel.",
+    "inputs": {
+      "trigger_words": { "name": "triggers", "tooltip": "Connect the Triggers output of the Liyue LoRA Panel." },
+      "group_mode": {
+        "name": "group mode",
+        "tooltip": "Off: toggle word by word. On: toggle phrases separated by double commas as a whole."
+      },
+      "default_active": { "name": "default active", "tooltip": "Whether newly appeared trigger words are checked by default." },
+      "allow_strength_adjustment": {
+        "name": "adjust strength",
+        "tooltip": "When on, scroll on a word to adjust its strength; output looks like (word:1.10)."
+      }
+    },
+    "outputs": {
+      "0": { "name": "Filtered triggers" }
+    }
+  },
+  "LiyueClearCache": {
+    "display_name": "Free Memory",
+    "description": "Pass any input through while releasing model cache and execution cache according to the switches.",
+    "inputs": {
+      "任意内容": { "name": "anything" },
+      "清除缓存": { "name": "free cache" },
+      "清除模型": { "name": "unload models" }
+    },
+    "outputs": {
+      "0": { "name": "anything" }
+    }
+  },
+  "LiyueGalleryLoadImage": {
+    "display_name": "Gallery Extract",
+    "description": "Pick an image in the gallery panel, then output the image, mask, positive and negative prompts, size, LoRA tags and metadata.",
+    "inputs": {
+      "image_path": { "name": "image path", "tooltip": "Filled by the gallery panel below the node; an absolute image path also works." },
+      "mask_path": { "name": "mask path", "tooltip": "Filled by the mask editor; when empty the image alpha channel is used as the mask." }
+    },
+    "outputs": {
+      "0": { "name": "image" },
+      "1": { "name": "Mask" },
+      "2": { "name": "Positive prompt" },
+      "3": { "name": "Negative prompt" },
+      "4": { "name": "Width" },
+      "5": { "name": "Height" },
+      "6": { "name": "LoRA Tags" },
+      "7": { "name": "Metadata (JSON)" }
+    }
+  },
+  "PromptVaultLoraApply": {
+    "display_name": "Apply LoRA Tags",
+    "description": "Apply the LoRA Tags output of Gallery Extract (or <lora:name:weight> text) onto a model and clip.",
+    "inputs": {
+      "loras": { "name": "LoRA tags", "tooltip": "Accepts the JSON from LoRA Tags, or <lora:name:weight> text." },
+      "enabled": { "name": "enabled" },
+      "skip_missing": { "name": "skip missing", "tooltip": "When off, a missing LoRA raises an error." }
+    },
+    "outputs": {
+      "0": { "name": "Model" },
+      "1": { "name": "CLIP" },
+      "2": { "name": "Report" }
+    }
+  }
+}

@@ -1244,7 +1244,7 @@ function openRowDetails(node, index) {
   const meta = rowMeta(node, row.name);
   if (meta) {
     facts.append(el("div", null, meta.model_name || row.name));
-    if (meta.base_model) facts.append(el("div", null, `底模：${meta.base_model}`));
+    if (meta.base_model) facts.append(el("div", null, language() === "zh" ? `底模：${meta.base_model}` : `Base model: ${meta.base_model}`));
     if (meta.civitai_url) {
       const link = el("button", "ll-btn", text.openCivitai);
       link.type = "button";

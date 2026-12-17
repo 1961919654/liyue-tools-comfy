@@ -184,23 +184,38 @@ class MediaLoader:
                 "custom_width": ("INT", {"default": 1024, "min": 1, "max": 32768, "step": 1}),
                 "custom_height": ("INT", {"default": 1024, "min": 1, "max": 32768, "step": 1}),
                 "enable_prompt": ("BOOLEAN", {"default": True}),
+                "enable_inputs": ("BOOLEAN", {"default": False}),
+                "enable_masks": ("BOOLEAN", {"default": False}),
+            },
+            # 可选输入：工作流内生成的图像追加在本机图片之后，没接也不报错。
+            "optional": {
+                **{
+                    f"image{i}": ("IMAGE", {"tooltip": "工作流内生成的图像，追加在本机图片之后。"})
+                    for i in range(1, 7)
+                },
+                **{
+                    f"mask{i}": ("MASK", {"tooltip": "与同序号图像输入配对；接上才输出对应遮罩。"})
+                    for i in range(1, 7)
+                },
             },
         }
 
     # 图像在前、遮罩在后，返回长度随实际启用项变化：
     # 这样图像端口索引保持 3 起不变（旧工作流不用重连），遮罩端口只在末尾追加。
-    RETURN_TYPES = ("INT", "INT", "STRING") + ("*",) * 20
-    RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 11)) + tuple(f"遮罩 {i}" for i in range(1, 11))
+    # 上限：本机 10 张 + 输入 6 张，遮罩同理，共 32 个可变端口。
+    RETURN_TYPES = ("INT", "INT", "STRING") + ("*",) * 32
+    RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 17)) + tuple(f"遮罩 {i}" for i in range(1, 17))
     FUNCTION = "build"
     CATEGORY = "漓月"
-    DESCRIPTION = "H3图片加载器：从本机导入最多十张图片，输出宽高、提示词、图像与可选遮罩，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
+    DESCRIPTION = "H3图片加载器：从本机导入最多十张图片，并可追加最多六张工作流内生成的图像（可带遮罩），输出宽高、提示词、图像与可选遮罩，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
 
     def build(self, prompt, aspect_ratio, edge_limit, edge_resolution,
               resolution_mode="边长像素", megapixels=1.0, round_to_multiple=32,
               enable_images=False, limit_image_max_edge=False,
               image_max_edge=2048, enable_resolution=False,
               use_image1_resolution=False, image_snap_multiple="OFF", images="",
-              custom_width=1024, custom_height=1024, enable_prompt=True):
+              custom_width=1024, custom_height=1024, enable_prompt=True,
+              enable_inputs=False, enable_masks=False, **kwargs):
         if aspect_ratio not in _ASPECTS:
             raise ValueError(f"Unknown aspect ratio: {aspect_ratio}")
         if resolution_mode not in ("边长像素", "百万像素", "自定义宽高"):
@@ -211,18 +226,38 @@ class MediaLoader:
             image_items = json.loads(images) if images else []
         except (TypeError, json.JSONDecodeError):
             image_items = [{"name": name, "enabled": True} for name in images.splitlines() if name.strip()]
-        image_items = image_items[:10]
+        local_items = image_items[:10]
+        # 工作流输入做本机图片的补充：本机 2 张 + 输入 1 张 → 输入就是图像 3；
+        # 本机没有图片时，第一张输入就是图像 1。
+        externals = []
+        for index in range(1, 7):
+            tensor = kwargs.get(f"image{index}")
+            if tensor is None:
+                continue
+            externals.append({"external": True, "image": tensor})
+        items = (local_items if enable_images else []) + externals
         loaded = []
         masks = []
         first_image = None
-        for index, item in enumerate(image_items):
+        if not items and local_items and enable_resolution and use_image1_resolution:
+            first_image, _ = nodes.LoadImage().load_image(local_items[0]["name"])
+        for index, item in enumerate(items):
+            slot = index + 1
+            # 遮罩输入按输出位号配对：遮罩 3 对应图像 3，本机图片和输入图片一视同仁。
+            provided = kwargs.get(f"mask{slot}")
             enabled = bool(item.get("enabled", True))
-            wants_mask = bool(item.get("mask", False))
+            wants_mask = provided is not None or bool(item.get("mask", False))
             needs_for_resolution = enable_resolution and use_image1_resolution and index == 0
             tensor = None
             mask = None
-            if (enable_images and enabled) or needs_for_resolution or (enable_images and wants_mask):
+            if item.get("external"):
+                tensor, mask = self._prepare_input(
+                    item["image"], limit_image_max_edge, image_max_edge, image_snap_multiple, provided,
+                )
+            elif enabled or wants_mask or needs_for_resolution:
                 tensor, mask = nodes.LoadImage().load_image(item["name"])
+                if provided is not None:
+                    mask = provided
                 limit_edge = limit_image_max_edge and str(image_max_edge) != "无限制"
                 if limit_edge and enable_images:
                     tensor, mask = self._limit_long_edge(tensor, int(image_max_edge), mask)
@@ -234,12 +269,15 @@ class MediaLoader:
                         tensor, fit="smart_fill", method="lanczos", round_to_multiple=snap,
                         mask=mask,
                     )
+            if provided is not None and tensor is not None:
+                mask = self._fit_mask(mask, tensor)
+            if not item.get("external") and tensor is not None and item.get("rgba"):
+                tensor = self._with_alpha(tensor, mask)
             if index == 0:
                 first_image = tensor
-            if enable_images:
-                loaded.append(tensor if enabled else None)
-                if wants_mask:
-                    masks.append(mask)
+            loaded.append(tensor if enabled else None)
+            if wants_mask:
+                masks.append(mask)
 
         if enable_resolution and use_image1_resolution:
             if first_image is None:
@@ -273,6 +311,43 @@ class MediaLoader:
         # 端口位置按图片序号固定，停用的图像输出为 None，连线保持不变；
         # 遮罩按图片顺序追加在图像之后，只输出勾选了遮罩的图片。
         return (width, height, prompt, *loaded, *masks)
+
+    @staticmethod
+    def _with_alpha(image, mask):
+        """输出四通道：alpha = 1 - 遮罩；没有可用遮罩时按全不透明处理。"""
+        if image.shape[-1] == 4:
+            return image
+        batch, height, width = image.shape[0], image.shape[1], image.shape[2]
+        if mask is not None and tuple(mask.shape[-2:]) == (height, width):
+            alpha = (1.0 - mask.to(device=image.device, dtype=image.dtype)).unsqueeze(-1)
+            if alpha.shape[0] == 1 and batch > 1:
+                alpha = alpha.expand(batch, -1, -1, -1)
+            if alpha.shape[0] == batch:
+                return torch.cat([image[..., :3], alpha], dim=-1)
+        alpha = torch.ones((batch, height, width, 1), dtype=image.dtype, device=image.device)
+        return torch.cat([image[..., :3], alpha], dim=-1)
+
+    @staticmethod
+    def _fit_mask(mask, image):
+        """接入遮罩的尺寸和图像不一致时对齐到图像尺寸。"""
+        if mask is None or tuple(mask.shape[-2:]) == tuple(image.shape[1:3]):
+            return mask
+        return F.interpolate(
+            mask.unsqueeze(1).float(), size=tuple(image.shape[1:3]), mode="nearest",
+        ).squeeze(1)
+
+    def _prepare_input(self, image, limit_max_edge, max_edge, snap_multiple, mask=None):
+        """工作流图像输入：按本机图片同一套规则限边 / 对齐，遮罩随图同步缩放。"""
+        if limit_max_edge and str(max_edge) != "无限制":
+            image, mask = self._limit_long_edge(image, int(max_edge), mask)
+        if snap_multiple != "OFF":
+            snap = int(snap_multiple)
+            if snap not in (8, 16, 32, 64):
+                raise ValueError("图像对齐倍数必须是 OFF、8、16、32 或 64。")
+            image, mask, _, _ = _ImageMaskResize().resize_image_mask(
+                image, fit="smart_fill", method="lanczos", round_to_multiple=snap, mask=mask,
+            )
+        return image, mask
 
     @staticmethod
     def _limit_long_edge(image, max_edge, mask=None):

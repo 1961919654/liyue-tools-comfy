@@ -4,13 +4,29 @@ const CATEGORIES = ['系统提示词规则', '编辑提示词规则', '文生提
 const DEFAULT_CATEGORY = '文生提示词';
 let active = null;
 
+// 中英文案：面板每次打开时按当前界面语言取一次，切语言后重新打开即可生效。
+function isEnglishUi() {
+    const locale = globalThis.app?.ui?.settings?.getSettingValue?.("Comfy.Locale")
+        ?? globalThis.navigator?.language
+        ?? "en";
+    return !String(locale).toLowerCase().startsWith("zh");
+}
+const tr = (zh, en) => (isEnglishUi() ? en : zh);
+const CATEGORY_LABELS = {
+    '系统提示词规则': 'System prompt rules',
+    '编辑提示词规则': 'Edit prompt rules',
+    '文生提示词': 'Text-to-image prompts',
+};
+const categoryLabel = category => (isEnglishUi() ? (CATEGORY_LABELS[category] || category) : category);
+
 export function currentPromptTitle(date = new Date()) {
     const pad = value => String(value).padStart(2, '0');
-    return `${pad(date.getFullYear() % 100)}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}提示词`;
+    const stamp = `${pad(date.getFullYear() % 100)}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+    return isEnglishUi() ? `${stamp} prompt` : `${stamp}提示词`;
 }
 
 export function uniqueTitle(title, entries) {
-    const base = String(title).trim().slice(0, 110) || '提示词';
+    const base = String(title).trim().slice(0, 110) || tr('提示词', 'prompt');
     const names = new Set(entries.map(entry => entry.title));
     if (!names.has(base)) return base;
     let ordinal = 2;
@@ -22,7 +38,7 @@ export async function readTextFiles(files, entries) {
     const imported = [], ignored = [];
     for (const file of files) {
         if (!/\.txt$/i.test(file.name)) { ignored.push(file.name); continue; }
-        if (file.size > 1024 * 1024) throw Error(`文件过大：${file.name}`);
+        if (file.size > 1024 * 1024) throw Error(tr(`文件过大：${file.name}`, `File too large: ${file.name}`));
         const bytes = await file.arrayBuffer();
         const prefix = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
         let text;
@@ -33,7 +49,7 @@ export async function readTextFiles(files, entries) {
             catch { text = new TextDecoder('gb18030', { fatal: true }).decode(bytes); }
         }
         text = text.replace(/^\uFEFF/, '');
-        if (!text.trim() || text.length > 250000 || text.includes('\0')) throw Error(`文本为空或内容无效：${file.name}`);
+        if (!text.trim() || text.length > 250000 || text.includes('\0')) throw Error(tr(`文本为空或内容无效：${file.name}`, `Empty or invalid text: ${file.name}`));
         const filename = file.name.split(/[\\/]/).pop().replace(/\.txt$/i, '');
         imported.push({ id: crypto.randomUUID(), title: uniqueTitle(filename, [...entries, ...imported]), text });
     }
@@ -45,7 +61,7 @@ function safeFileName(name) {
         .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 80) || '提示词';
+        .slice(0, 80) || tr('提示词', 'prompt');
 }
 
 function stampName(date = new Date()) {
@@ -66,16 +82,16 @@ function downloadBlob(filename, blob) {
 
 function readBackupEntries(value) {
     const list = Array.isArray(value) ? value : Array.isArray(value?.entries) ? value.entries : null;
-    if (!list) throw Error('备份文件里没有提示词列表');
-    if (!list.length) throw Error('备份文件里没有提示词');
+    if (!list) throw Error(tr('备份文件里没有提示词列表', 'The backup has no prompt list'));
+    if (!list.length) throw Error(tr('备份文件里没有提示词', 'The backup contains no prompts'));
     const entries = [];
     for (const [index, raw] of list.entries()) {
-        if (!raw || typeof raw !== 'object') throw Error(`第 ${index + 1} 条格式无效`);
+        if (!raw || typeof raw !== 'object') throw Error(tr(`第 ${index + 1} 条格式无效`, `Entry ${index + 1} is invalid`));
         const title = String(raw.title || '').trim();
         const text = String(raw.text || '');
-        if (!title) throw Error(`第 ${index + 1} 条缺少名称`);
-        if (!text.trim()) throw Error(`「${title}」内容为空`);
-        if (text.length > 250000) throw Error(`「${title}」超过 250000 字`);
+        if (!title) throw Error(tr(`第 ${index + 1} 条缺少名称`, `Entry ${index + 1} has no name`));
+        if (!text.trim()) throw Error(tr(`「${title}」内容为空`, `"${title}" is empty`));
+        if (text.length > 250000) throw Error(tr(`「${title}」超过 250000 字`, `"${title}" exceeds 250000 characters`));
         const id = /^[a-zA-Z0-9_-]{1,80}$/.test(String(raw.id || '')) ? String(raw.id) : crypto.randomUUID();
         const category = CATEGORIES.includes(raw.category) ? raw.category : DEFAULT_CATEGORY;
         const parentId = /^[a-zA-Z0-9_-]{1,80}$/.test(String(raw.parentId || '')) ? String(raw.parentId) : null;
@@ -113,8 +129,8 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     const previousFocus = document.activeElement;
     const dialog = document.createElement('dialog');
     dialog.className = 'ly-pa'; dialog.dataset.liyuePromptAssets = '';
-    dialog.setAttribute('aria-label', '资产提示词');
-    dialog.innerHTML = `<div class="pa-shell"><header class="pa-header"><h2>资产提示词</h2><button data-action="capture">保存当前提示词</button><button data-action="import">导入 TXT</button><button data-action="export-all">导出备份</button><button data-action="import-all">一键导入</button><button data-action="close" aria-label="关闭资产提示词">关闭</button></header><nav class="pa-tabs" role="tablist" aria-label="提示词模块">${CATEGORIES.map(category => `<button type="button" role="tab" data-category="${category}" aria-selected="false">${category}<span class="pa-tab-count">0</span></button>`).join('')}</nav><div class="pa-body"><aside class="pa-sidebar"><input class="pa-search" type="search" placeholder="搜索当前模块提示词" aria-label="搜索当前模块提示词"><button data-action="new">＋ 新建提示词</button><button data-action="new-group">＋ 新建分组</button><div class="pa-list" role="listbox" aria-label="已保存的提示词"></div><span class="pa-count"></span><div class="pa-drop">拖入 TXT · 支持批量</div></aside><section class="pa-editor"><input class="pa-title" maxlength="120" placeholder="存档名称" aria-label="存档名称"><textarea class="pa-text" placeholder="在此编写或粘贴提示词" aria-label="存档提示词" spellcheck="false"></textarea><div class="pa-tools"><button class="pa-primary" data-action="use">使用</button><button data-action="save">保存修改</button><button data-action="duplicate">存为副本</button><button data-action="export-text">导出 TXT</button><button class="pa-danger" data-action="delete">删除</button></div><div class="pa-confirm" hidden><span>删除此存档？</span><button data-action="delete-cancel">取消</button><button class="pa-danger" data-action="delete-confirm">确认删除</button></div></section></div><footer class="pa-status" role="status" aria-live="polite">正在读取提示词库…</footer><input class="pa-file" type="file" accept=".txt,text/plain" multiple hidden><input class="pa-json-file" type="file" accept=".json,application/json" hidden></div>`;
+    dialog.setAttribute('aria-label', tr('资产提示词', 'Prompt assets'));
+    dialog.innerHTML = `<div class="pa-shell"><header class="pa-header"><h2>${tr('资产提示词', 'Prompt assets')}</h2><button data-action="capture">${tr('保存当前提示词', 'Save current prompt')}</button><button data-action="import">${tr('导入 TXT', 'Import TXT')}</button><button data-action="export-all">${tr('导出备份', 'Export backup')}</button><button data-action="import-all">${tr('一键导入', 'Import backup')}</button><button data-action="close" aria-label="${tr('关闭资产提示词', 'Close prompt assets')}">${tr('关闭', 'Close')}</button></header><nav class="pa-tabs" role="tablist" aria-label="${tr('提示词模块', 'Prompt modules')}">${CATEGORIES.map(category => `<button type="button" role="tab" data-category="${category}" aria-selected="false">${categoryLabel(category)}<span class="pa-tab-count">0</span></button>`).join('')}</nav><div class="pa-body"><aside class="pa-sidebar"><input class="pa-search" type="search" placeholder="${tr('搜索当前模块提示词', 'Search prompts in this module')}" aria-label="${tr('搜索当前模块提示词', 'Search prompts in this module')}"><button data-action="new">${tr('＋ 新建提示词', '+ New prompt')}</button><button data-action="new-group">${tr('＋ 新建分组', '+ New group')}</button><div class="pa-list" role="listbox" aria-label="${tr('已保存的提示词', 'Saved prompts')}"></div><span class="pa-count"></span><div class="pa-drop">${tr('拖入 TXT · 支持批量', 'Drop TXT files · batch supported')}</div></aside><section class="pa-editor"><input class="pa-title" maxlength="120" placeholder="${tr('存档名称', 'Entry name')}" aria-label="${tr('存档名称', 'Entry name')}"><textarea class="pa-text" placeholder="${tr('在此编写或粘贴提示词', 'Write or paste a prompt here')}" aria-label="${tr('存档提示词', 'Entry prompt')}" spellcheck="false"></textarea><div class="pa-tools"><button class="pa-primary" data-action="use">${tr('使用', 'Use')}</button><button data-action="save">${tr('保存修改', 'Save changes')}</button><button data-action="duplicate">${tr('存为副本', 'Duplicate')}</button><button data-action="export-text">${tr('导出 TXT', 'Export TXT')}</button><button class="pa-danger" data-action="delete">${tr('删除', 'Delete')}</button></div><div class="pa-confirm" hidden><span>${tr('删除此存档？', 'Delete this entry?')}</span><button data-action="delete-cancel">${tr('取消', 'Cancel')}</button><button class="pa-danger" data-action="delete-confirm">${tr('确认删除', 'Delete')}</button></div></section></div><footer class="pa-status" role="status" aria-live="polite">${tr('正在读取提示词库…', 'Loading prompt library…')}</footer><input class="pa-file" type="file" accept=".txt,text/plain" multiple hidden><input class="pa-json-file" type="file" accept=".json,application/json" hidden></div>`;
     const $ = selector => dialog.querySelector(selector);
     const title = $('.pa-title'), body = $('.pa-text'), list = $('.pa-list'), search = $('.pa-search');
     let snapshot = null, selected = null, baseline = '', busy = false;
@@ -128,7 +144,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     const dirty = () => fingerprint() !== baseline;
     const status = (message, error = false) => { $('.pa-status').textContent = message; $('.pa-status').dataset.error = String(error); };
     const setBusy = value => { busy = value; for (const button of dialog.querySelectorAll('button')) button.disabled = value; title.readOnly = body.readOnly = value; search.disabled = value; };
-    const canLeave = () => !dirty() || window.confirm('当前更改尚未保存，是否放弃这些更改？');
+    const canLeave = () => !dirty() || window.confirm(tr('当前更改尚未保存，是否放弃这些更改？', 'Changes are not saved yet. Discard them?'));
     const close = () => { if (!busy && canLeave()) dialog.close(); };
     const outside = event => {
         const bounds = dialog.getBoundingClientRect();
@@ -142,7 +158,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     const moduleEntries = (entries = snapshot?.entries || []) => entries.filter(entry => entry.category === activeCategory);
     const clearEditor = () => {
         selected = null; title.value = ''; body.value = ''; multi.clear();
-        body.disabled = false; body.placeholder = '在此编写或粘贴提示词';
+        body.disabled = false; body.placeholder = tr('在此编写或粘贴提示词', 'Write or paste a prompt here');
         baseline = fingerprint(); $('.pa-confirm').hidden = true;
     };
     const choose = entry => {
@@ -150,7 +166,9 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         const isGroup = entry?.isGroup === true;
         selected = entry?.id || null; title.value = entry?.title || ''; body.value = isGroup ? '' : (entry?.text || '');
         body.disabled = isGroup;
-        body.placeholder = isGroup ? '分组只用于归类，不能存提示词' : '在此编写或粘贴提示词';
+        body.placeholder = isGroup
+            ? tr('分组只用于归类，不能存提示词', 'A group is only for organizing, it cannot store a prompt')
+            : tr('在此编写或粘贴提示词', 'Write or paste a prompt here');
         multi.clear();
         if (selected) multi.add(selected);
         baseline = fingerprint(); $('.pa-confirm').hidden = true; render();
@@ -234,7 +252,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             caret.className = 'pa-caret';
             if (row.hasChildren) {
                 caret.textContent = collapsed.has(entry.id) ? '▸' : '▾';
-                caret.title = collapsed.has(entry.id) ? '展开子级' : '收起子级';
+                caret.title = collapsed.has(entry.id) ? tr('展开子级', 'Expand children') : tr('收起子级', 'Collapse children');
                 caret.addEventListener('pointerdown', event => event.stopPropagation());
                 caret.addEventListener('click', event => {
                     event.stopPropagation();
@@ -248,10 +266,10 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             label.className = 'pa-label'; label.textContent = entry.title;
             button.append(caret, label);
             if (entry.isGroup) {
-                const tag = document.createElement('span'); tag.className = 'pa-tag'; tag.textContent = '分组';
+                const tag = document.createElement('span'); tag.className = 'pa-tag'; tag.textContent = tr('分组', 'Group');
                 button.append(tag);
             } else if (!String(entry.text || '').trim()) {
-                const tag = document.createElement('span'); tag.className = 'pa-tag'; tag.textContent = '空';
+                const tag = document.createElement('span'); tag.className = 'pa-tag'; tag.textContent = tr('空', 'Empty');
                 button.append(tag);
             }
             button.onclick = event => {
@@ -277,10 +295,14 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         }
         if (!visible.length) {
             const empty = document.createElement('span'); empty.className = 'pa-empty';
-            empty.textContent = query ? '没有匹配的提示词' : '这个模块还没有提示词';
+            empty.textContent = query
+                ? tr('没有匹配的提示词', 'No matching prompts')
+                : tr('这个模块还没有提示词', 'No prompts in this module yet');
             list.append(empty);
         }
-        $('.pa-count').textContent = `本模块 ${entries.length} 条 · 全部 ${snapshot?.entries.length || 0} 条`;
+        $('.pa-count').textContent = isEnglishUi()
+            ? `${entries.length} in module · ${snapshot?.entries.length || 0} total`
+            : `本模块 ${entries.length} 条 · 全部 ${snapshot?.entries.length || 0} 条`;
         const current = snapshot?.entries.find(entry => entry.id === selected);
         const groupSelected = current?.isGroup === true;
         $('[data-action=use]').disabled = busy || groupSelected;
@@ -310,7 +332,9 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             drag.ids = dragIds();
             const ghost = document.createElement('div');
             ghost.className = 'pa-ghost';
-            ghost.textContent = drag.ids.length > 1 ? `移动 ${drag.ids.length} 条` : drag.entry.title;
+            ghost.textContent = drag.ids.length > 1
+                ? tr(`移动 ${drag.ids.length} 条`, `Move ${drag.ids.length} items`)
+                : drag.entry.title;
             // 原生 dialog 在顶层，拖影必须挂在 dialog 内才不会被遮住
             dialog.append(ghost);
             drag.ghost = ghost;
@@ -369,16 +393,16 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             rest.splice(target.mode === 'before' ? index : index + 1, 0, ...moved);
             if (target.mode === 'into') collapsed.delete(targetEntry.id);
             await persist(rest);
-            status('已更新层级顺序');
+            status(tr('已更新层级顺序', 'Order updated'));
         });
     }
     const readEditor = () => {
-        if (!title.value.trim()) throw Error('请填写存档名称');
+        if (!title.value.trim()) throw Error(tr('请填写存档名称', 'Please enter a name'));
         const current = snapshot?.entries.find(entry => entry.id === selected);
         const isGroup = current?.isGroup === true;
         if (!isGroup) {
-            if (!body.value.trim()) throw Error('提示词不能为空');
-            if (body.value.length > 250000) throw Error('提示词不能超过 250000 字');
+            if (!body.value.trim()) throw Error(tr('提示词不能为空', 'The prompt cannot be empty'));
+            if (body.value.length > 250000) throw Error(tr('提示词不能超过 250000 字', 'The prompt cannot exceed 250000 characters'));
         }
         return {
             id: selected || crypto.randomUUID(),
@@ -392,7 +416,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     const persist = async entries => {
         const response = await fetchApi(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: snapshot.revision, entries }) });
         const result = await response.json();
-        if (!response.ok) throw Error(result.error || '保存失败');
+        if (!response.ok) throw Error(result.error || tr('保存失败', 'Save failed'));
         snapshot = result;
     };
     const operation = async callback => {
@@ -406,10 +430,12 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         if (busy || !snapshot || !canLeave()) return;
         await operation(async () => {
             const { imported, ignored } = await readTextFiles(files, moduleEntries());
-            if (!imported.length) throw Error('请拖入 TXT 文本文件');
+            if (!imported.length) throw Error(tr('请拖入 TXT 文本文件', 'Please drop TXT text files'));
             const entries = imported.map(entry => ({ ...entry, category: activeCategory, parentId: null }));
             await persist([...snapshot.entries, ...entries]); choose(entries[0]);
-            status(`已保存 ${entries.length} 条提示词到「${activeCategory}」${ignored.length ? `，已跳过 ${ignored.length} 个非 TXT 文件` : ''}`);
+            status(isEnglishUi()
+                ? `Saved ${entries.length} prompt(s) to "${categoryLabel(activeCategory)}"${ignored.length ? `, skipped ${ignored.length} non-TXT file(s)` : ''}`
+                : `已保存 ${entries.length} 条提示词到「${activeCategory}」${ignored.length ? `，已跳过 ${ignored.length} 个非 TXT 文件` : ''}`);
         });
     };
     const exportBackup = () => {
@@ -420,25 +446,27 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             exported_at: new Date().toISOString(),
             entries: snapshot.entries,
         };
-        const filename = `资产提示词备份-${stampName()}.json`;
+        const filename = isEnglishUi() ? `prompt-assets-backup-${stampName()}.json` : `资产提示词备份-${stampName()}.json`;
         downloadBlob(filename, new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-        status(`已导出 ${snapshot.entries.length} 条到 ${filename}，换电脑后用「一键导入」还原`);
+        status(isEnglishUi()
+            ? `Exported ${snapshot.entries.length} item(s) to ${filename}; use "Import backup" on another machine`
+            : `已导出 ${snapshot.entries.length} 条到 ${filename}，换电脑后用「一键导入」还原`);
     };
     const exportText = () => {
         const current = snapshot?.entries.find(entry => entry.id === selected);
-        if (current?.isGroup === true) return status('分组没有提示词', true);
+        if (current?.isGroup === true) return status(tr('分组没有提示词', 'Groups have no prompt'), true);
         const text = body.value;
-        if (!text.trim()) return status('提示词为空', true);
-        const name = safeFileName(title.value.trim() || '提示词');
+        if (!text.trim()) return status(tr('提示词为空', 'The prompt is empty'), true);
+        const name = safeFileName(title.value.trim() || tr('提示词', 'prompt'));
         downloadBlob(`${name}.txt`, new Blob(['\uFEFF' + text], { type: 'text/plain;charset=utf-8' }));
-        status(`已导出 TXT：${name}.txt`);
+        status(tr(`已导出 TXT：${name}.txt`, `Exported TXT: ${name}.txt`));
     };
     const importBackup = async file => {
         if (busy || !snapshot) return;
         await operation(async () => {
             let parsed;
             try { parsed = JSON.parse(await file.text()); }
-            catch { throw Error('文件不是有效的 JSON 备份'); }
+            catch { throw Error(tr('文件不是有效的 JSON 备份', 'The file is not a valid JSON backup')); }
             const incoming = new Map();
             for (const entry of readBackupEntries(parsed)) incoming.set(entry.id, entry);
             const byId = new Map(snapshot.entries.map(entry => [entry.id, entry]));
@@ -452,7 +480,9 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
                 const next = moduleEntries()[0];
                 if (next) choose(next); else clearEditor();
             }
-            status(`已导入 ${incoming.size} 条（新增 ${added}，覆盖 ${replaced}）`);
+            status(isEnglishUi()
+                ? `Imported ${incoming.size} item(s) (added ${added}, replaced ${replaced})`
+                : `已导入 ${incoming.size} 条（新增 ${added}，覆盖 ${replaced}）`);
         });
     };
     const switchCategory = category => {
@@ -476,16 +506,16 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
         if (action === 'import-all') return $('.pa-json-file').click();
         if (action === 'export-all') return exportBackup();
         if (action === 'export-text') return exportText();
-        if (action === 'new') { if (canLeave()) { choose({ id: crypto.randomUUID(), title: uniqueTitle('新提示词', moduleEntries()), text: '', category: activeCategory, parentId: null, isGroup: false }); title.focus(); title.select(); } return; }
+        if (action === 'new') { if (canLeave()) { choose({ id: crypto.randomUUID(), title: uniqueTitle(tr('新提示词', 'New prompt'), moduleEntries()), text: '', category: activeCategory, parentId: null, isGroup: false }); title.focus(); title.select(); } return; }
         if (action === 'new-group') {
             if (!canLeave()) return;
             // 分组只用来归类，落库后才能马上把其他条目拖进去
             void operation(async () => {
-                const entry = { id: crypto.randomUUID(), title: uniqueTitle('新分组', moduleEntries()), text: '', category: activeCategory, parentId: null, isGroup: true };
+                const entry = { id: crypto.randomUUID(), title: uniqueTitle(tr('新分组', 'New group'), moduleEntries()), text: '', category: activeCategory, parentId: null, isGroup: true };
                 await persist([...snapshot.entries, entry]);
                 choose(entry); collapsed.delete(entry.id);
                 title.focus(); title.select();
-                status('已新建分组，可直接往里拖条目');
+                status(tr('已新建分组，可直接往里拖条目', 'Group created; drag entries into it'));
             });
             return;
         }
@@ -495,33 +525,38 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
             const roots = multi.size ? multi.size : (selected ? 1 : 0);
             const extra = Math.max(0, ids.size - roots);
             $('.pa-confirm').querySelector('span').textContent = extra > 0
-                ? `删除这 ${ids.size} 条存档？其中 ${extra} 条是子级，会一起删除。`
-                : `删除这 ${ids.size} 条存档？`;
+                ? (isEnglishUi()
+                    ? `Delete these ${ids.size} entries? ${extra} of them are children and will be deleted too.`
+                    : `删除这 ${ids.size} 条存档？其中 ${extra} 条是子级，会一起删除。`)
+                : (isEnglishUi() ? `Delete these ${ids.size} entries?` : `删除这 ${ids.size} 条存档？`);
             $('.pa-confirm').hidden = false;
             return;
         }
         if (action === 'delete-cancel') { $('.pa-confirm').hidden = true; return; }
         if (action === 'use') {
             const current = snapshot?.entries.find(entry => entry.id === selected);
-            if (current?.isGroup === true) return status('分组没有提示词', true);
-            if (!body.value.trim()) return status('提示词为空', true);
+            if (current?.isGroup === true) return status(tr('分组没有提示词', 'Groups have no prompt'), true);
+            if (!body.value.trim()) return status(tr('提示词为空', 'The prompt is empty'), true);
             apply(body.value); baseline = fingerprint(); dialog.close(); return;
         }
         void operation(async () => {
             if (action === 'capture') {
                 if (!canLeave()) return;
                 const text = String(getCurrent() || '');
-                if (!text.trim()) throw Error('当前节点的提示词为空');
+                if (!text.trim()) throw Error(tr('当前节点的提示词为空', 'The current node prompt is empty'));
                 const entry = { id: crypto.randomUUID(), title: uniqueTitle(currentPromptTitle(), moduleEntries()), text, category: activeCategory, parentId: null };
-                await persist([...snapshot.entries, entry]); choose(entry); title.focus(); title.select(); status(`已存入「${activeCategory}」，可修改名称后保存`);
+                await persist([...snapshot.entries, entry]); choose(entry); title.focus(); title.select();
+                status(isEnglishUi()
+                    ? `Saved to "${categoryLabel(activeCategory)}"; rename it and save if needed`
+                    : `已存入「${activeCategory}」，可修改名称后保存`);
             } else if (action === 'save') {
                 const entry = readEditor(), entries = snapshot.entries.filter(item => item.id !== entry.id);
                 const index = snapshot.entries.findIndex(item => item.id === entry.id);
                 entries.splice(index < 0 ? entries.length : index, 0, entry);
-                await persist(entries); choose(entry); status('已保存');
+                await persist(entries); choose(entry); status(tr('已保存', 'Saved'));
             } else if (action === 'duplicate') {
                 const entry = readEditor(); entry.id = crypto.randomUUID(); entry.title = uniqueTitle(entry.title, moduleEntries());
-                await persist([...snapshot.entries, entry]); choose(entry); status('副本已保存');
+                await persist([...snapshot.entries, entry]); choose(entry); status(tr('副本已保存', 'Copy saved'));
             } else if (action === 'delete-confirm') {
                 const ids = deleteIds();
                 if (!ids.size) return;
@@ -530,7 +565,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
                 if (selected && ids.has(selected)) selected = null;
                 const next = moduleEntries()[0];
                 if (next) choose(next); else clearEditor();
-                status(`已删除 ${ids.size} 条`);
+                status(tr(`已删除 ${ids.size} 条`, `Deleted ${ids.size} item(s)`));
             }
         });
     });
@@ -572,7 +607,7 @@ export async function openPromptAssets({ fetchApi, getCurrent, apply }) {
     document.body.append(dialog); active = dialog; baseline = fingerprint(); dialog.showModal(); setBusy(true);
     try {
         const response = await fetchApi(ENDPOINT); const result = await response.json();
-        if (!response.ok || !Array.isArray(result.entries)) throw Error(result.error || '无法读取提示词库');
+        if (!response.ok || !Array.isArray(result.entries)) throw Error(result.error || tr('无法读取提示词库', 'Cannot read the prompt library'));
         snapshot = result;
         const first = moduleEntries()[0];
         if (first) choose(first); else { clearEditor(); render(); }
