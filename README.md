@@ -4,15 +4,17 @@ ComfyUI 提示词 / LoRA 工具节点：从图片元数据读取提示词与 LoR
 
 分类：`漓月`
 
+视频教学：[B 站 · 插件使用教程](https://www.bilibili.com/video/BV15DUhzJEjj)
+
 ## 界面预览
 
-节点总览：LoRA 面板、H3 图片加载器、提示词载入、图库提取、应用 LoRA 组合、触发词开关与清理释放。
+节点总览：LoRA 面板、多图加载器、提示词载入、图库提取、应用 LoRA 组合、触发词开关与清理释放。
 
 ![节点总览](docs/images/preview-nodes.png)
 
-H3 图片加载器：提示词、图片、分辨率三个开关，配合宽高比 / 边长 / 百万像素与对齐倍数使用（截图为改名前的标题）。每张图左上角的小眼睛控制该图是否输出，关闭后端口与连线保留、只是该端口输出为空；图片可拖动互换位置，把图 3 拖到图 1 上即两者交换，端口对应关系不变。
+多图加载器：提示词、图片、分辨率三个开关，配合宽高比 / 边长 / 百万像素与对齐倍数使用（截图为改名前的标题）。每张图左上角的小眼睛控制该图是否输出，关闭后端口与连线保留、只是该端口输出为空；图片可拖动互换位置，把图 3 拖到图 1 上即两者交换，端口对应关系不变。
 
-![H3 图片加载器](docs/images/preview-h3-image-loader.png)
+![多图加载器](docs/images/preview-h3-image-loader.png)
 
 漓月 LoRA 库：左侧文件夹与配方、中间缩略图库、右侧详情；右下角是「套用到节点 / 替换节点列表」。
 
@@ -159,6 +161,8 @@ ComfyUI/custom_nodes/liyue-tools-comfy
 ## English
 
 ComfyUI prompt / LoRA utility nodes (category `漓月`).
+
+Video tutorial (Chinese): [bilibili · plugin walkthrough](https://www.bilibili.com/video/BV15DUhzJEjj)
 
 - **Gallery Extract** – read prompt, negative prompt and LoRA set from an image, with a built-in gallery panel.
 - **Apply LoRA Set** – load LoRAs from a `<lora:...>` string or JSON set.

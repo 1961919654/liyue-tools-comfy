@@ -207,7 +207,7 @@ class MediaLoader:
     RETURN_NAMES = ("宽度", "高度", "提示词") + tuple(f"图像 {i}" for i in range(1, 17)) + tuple(f"遮罩 {i}" for i in range(1, 17))
     FUNCTION = "build"
     CATEGORY = "漓月"
-    DESCRIPTION = "H3图片加载器：从本机导入最多十张图片，并可追加最多六张工作流内生成的图像（可带遮罩），输出宽高、提示词、图像与可选遮罩，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
+    DESCRIPTION = "多图加载器：从本机导入最多十张图片，并可追加最多六张工作流内生成的图像（可带遮罩），输出宽高、提示词、图像与可选遮罩，支持宽高比 / 边长 / 百万像素 / 自定义尺寸。"
 
     def build(self, prompt, aspect_ratio, edge_limit, edge_resolution,
               resolution_mode="边长像素", megapixels=1.0, round_to_multiple=32,
@@ -376,5 +376,5 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "LiyueMediaLoader": "H3图片加载器",
+    "LiyueMediaLoader": "多图加载器",
 }

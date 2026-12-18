@@ -1,6 +1,6 @@
 {
   "LiyueMediaLoader": {
-    "display_name": "H3 Image Loader",
+    "display_name": "Multi Image Loader",
     "description": "Import up to ten local images and append up to six workflow images (with optional masks). Outputs width, height, prompt, images and optional masks; supports aspect ratio / edge / megapixel / custom size.",
     "inputs": {
       "image1": { "name": "Image In 1", "tooltip": "Workflow image appended after the local images." },

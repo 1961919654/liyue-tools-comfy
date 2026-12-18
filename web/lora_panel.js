@@ -53,6 +53,8 @@ const TEXT = {
     empty: "没有匹配的 LoRA",
     settings: "设置",
     apiKey: "Civitai API Key（可留空，留空只读本地信息）",
+    showKey: "显示 Key",
+    hideKey: "隐藏 Key",
     proxyLabel: "代理地址（可选，如 http://127.0.0.1:7890）",
     save: "保存",
     cancel: "取消",
@@ -190,6 +192,8 @@ const TEXT = {
     empty: "No matching LoRA",
     settings: "Settings",
     apiKey: "Civitai API key (optional, local metadata only when empty)",
+    showKey: "Show key",
+    hideKey: "Hide key",
     proxyLabel: "Proxy (optional, e.g. http://127.0.0.1:7890)",
     save: "Save",
     cancel: "Cancel",
@@ -2855,15 +2859,30 @@ function ensurePanel() {
     const box = el("div");
     box.style.display = "grid";
     box.style.gap = "6px";
+    const keyWrap = el("div");
+    keyWrap.style.cssText = "position:relative;display:flex;align-items:center";
     const keyInput = el("input");
-    keyInput.type = "text";
+    keyInput.type = "password";
     keyInput.placeholder = strings().apiKey;
+    keyInput.style.cssText = "flex:1;min-width:0;padding-right:30px;box-sizing:border-box";
+    const keyEye = el("button", null, "👁");
+    keyEye.type = "button";
+    keyEye.title = strings().showKey;
+    keyEye.style.cssText = "position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;padding:0;border:0;background:none;color:#c9ccd2;font-size:11px;line-height:22px;text-align:center;cursor:pointer;opacity:.6";
+    keyEye.addEventListener("click", (event) => {
+      event.preventDefault();
+      const show = keyInput.type === "password";
+      keyInput.type = show ? "text" : "password";
+      keyEye.style.opacity = show ? "1" : ".6";
+      keyEye.title = show ? strings().hideKey : strings().showKey;
+    });
+    keyWrap.append(keyInput, keyEye);
     const proxyInput = el("input");
     proxyInput.type = "text";
     proxyInput.placeholder = "http://127.0.0.1:7890";
     box.append(
       el("div", "ll-label", "Civitai API Key"),
-      keyInput,
+      keyWrap,
       el("div", "ll-label", strings().proxyLabel),
       proxyInput,
     );
